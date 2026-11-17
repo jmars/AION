@@ -1,0 +1,18 @@
+{
+  "k": "defun",
+  "name": "set",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "X",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "var",
+      "name": "X"
+    }
+  }
+}

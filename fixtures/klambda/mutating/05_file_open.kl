@@ -1,0 +1,31 @@
+{
+  "k": "defun",
+  "name": "opener",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "P",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "open",
+      "args": [
+        {
+          "k": "var",
+          "name": "P"
+        },
+        {
+          "k": "lit",
+          "lit": {
+            "t": "symbol",
+            "v": "in"
+          }
+        }
+      ]
+    }
+  }
+}

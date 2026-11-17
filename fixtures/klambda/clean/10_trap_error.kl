@@ -1,0 +1,30 @@
+{
+  "k": "defun",
+  "name": "safe-hd",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "L",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "trap-error",
+      "args": [
+        {
+          "k": "prim",
+          "p": "hd",
+          "args": [
+            {
+              "k": "var",
+              "name": "L"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

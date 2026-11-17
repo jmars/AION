@@ -1,0 +1,30 @@
+{
+  "k": "defun",
+  "name": "second",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "L",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "hd",
+      "args": [
+        {
+          "k": "prim",
+          "p": "tl",
+          "args": [
+            {
+              "k": "var",
+              "name": "L"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "k": "defun",
+  "name": "clone",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "K",
+        "tag": "knower"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "cons",
+      "args": [
+        {
+          "k": "var",
+          "name": "K"
+        },
+        {
+          "k": "var",
+          "name": "K"
+        }
+      ]
+    }
+  }
+}

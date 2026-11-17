@@ -1,0 +1,64 @@
+{
+  "k": "defun",
+  "name": "deep-knower",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "K",
+        "tag": "knower"
+      }
+    ],
+    "ret": "knower",
+    "body": {
+      "k": "if",
+      "c": {
+        "k": "lit",
+        "lit": {
+          "t": "bool",
+          "v": true
+        }
+      },
+      "t": {
+        "k": "prim",
+        "p": "feed",
+        "args": [
+          {
+            "k": "var",
+            "name": "K"
+          }
+        ]
+      },
+      "e": {
+        "k": "app",
+        "fn": {
+          "k": "lam",
+          "params": [],
+          "ret": "knower",
+          "body": {
+            "k": "prim",
+            "p": "load",
+            "args": [
+              {
+                "k": "lit",
+                "lit": {
+                  "t": "string",
+                  "v": "x.kl"
+                }
+              }
+            ]
+          }
+        },
+        "args": [
+          {
+            "k": "lit",
+            "lit": {
+              "t": "int",
+              "v": 0
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "k": "defun",
+  "name": "pair-of",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "A",
+        "tag": "plain"
+      },
+      {
+        "name": "B",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "cons",
+      "args": [
+        {
+          "k": "var",
+          "name": "A"
+        },
+        {
+          "k": "var",
+          "name": "B"
+        }
+      ]
+    }
+  }
+}

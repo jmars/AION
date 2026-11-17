@@ -1,0 +1,22 @@
+{
+  "k": "defun",
+  "name": "pull-in",
+  "fn": {
+    "k": "lam",
+    "params": [],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "load",
+      "args": [
+        {
+          "k": "lit",
+          "lit": {
+            "t": "string",
+            "v": "payload.kl"
+          }
+        }
+      ]
+    }
+  }
+}

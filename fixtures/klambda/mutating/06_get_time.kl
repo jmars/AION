@@ -1,0 +1,22 @@
+{
+  "k": "defun",
+  "name": "stamp",
+  "fn": {
+    "k": "lam",
+    "params": [],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "get-time",
+      "args": [
+        {
+          "k": "lit",
+          "lit": {
+            "t": "symbol",
+            "v": "run"
+          }
+        }
+      ]
+    }
+  }
+}

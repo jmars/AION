@@ -1,0 +1,38 @@
+{
+  "k": "defun",
+  "name": "stash",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "X",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "put",
+      "args": [
+        {
+          "k": "lit",
+          "lit": {
+            "t": "symbol",
+            "v": "k"
+          }
+        },
+        {
+          "k": "var",
+          "name": "X"
+        },
+        {
+          "k": "lit",
+          "lit": {
+            "t": "symbol",
+            "v": "global"
+          }
+        }
+      ]
+    }
+  }
+}

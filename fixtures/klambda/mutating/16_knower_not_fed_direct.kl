@@ -1,0 +1,18 @@
+{
+  "k": "defun",
+  "name": "hand-over",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "K",
+        "tag": "knower"
+      }
+    ],
+    "ret": "knower",
+    "body": {
+      "k": "var",
+      "name": "K"
+    }
+  }
+}

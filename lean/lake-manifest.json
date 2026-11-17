@@ -1,0 +1,14 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"type": "path",
+   "scope": "",
+   "name": "Dcare",
+   "manifestFile": "lake-manifest.json",
+   "inherited": false,
+   "dir": "../../dcare/lean",
+   "copy": false,
+   "configFile": "lakefile.toml"}],
+ "name": "aion",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

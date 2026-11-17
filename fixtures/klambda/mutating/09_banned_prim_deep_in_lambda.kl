@@ -1,0 +1,50 @@
+{
+  "k": "defun",
+  "name": "nest",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "A",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "app",
+      "fn": {
+        "k": "lam",
+        "params": [
+          {
+            "name": "B",
+            "tag": "plain"
+          }
+        ],
+        "ret": "plain",
+        "body": {
+          "k": "prim",
+          "p": "set",
+          "args": [
+            {
+              "k": "var",
+              "name": "B"
+            },
+            {
+              "k": "var",
+              "name": "A"
+            }
+          ]
+        }
+      },
+      "args": [
+        {
+          "k": "lit",
+          "lit": {
+            "t": "int",
+            "v": 7
+          }
+        }
+      ]
+    }
+  }
+}

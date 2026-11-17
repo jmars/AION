@@ -1,0 +1,55 @@
+{
+  "k": "defun",
+  "name": "sign",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "N",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "if",
+      "c": {
+        "k": "prim",
+        "p": "<",
+        "args": [
+          {
+            "k": "var",
+            "name": "N"
+          },
+          {
+            "k": "lit",
+            "lit": {
+              "t": "int",
+              "v": 0
+            }
+          }
+        ]
+      },
+      "t": {
+        "k": "prim",
+        "p": "-",
+        "args": [
+          {
+            "k": "lit",
+            "lit": {
+              "t": "int",
+              "v": 0
+            }
+          },
+          {
+            "k": "var",
+            "name": "N"
+          }
+        ]
+      },
+      "e": {
+        "k": "var",
+        "name": "N"
+      }
+    }
+  }
+}

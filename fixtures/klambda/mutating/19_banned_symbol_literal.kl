@@ -1,0 +1,31 @@
+{
+  "k": "defun",
+  "name": "quoted-eval",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "X",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "cons",
+      "args": [
+        {
+          "k": "lit",
+          "lit": {
+            "t": "symbol",
+            "v": "eval"
+          }
+        },
+        {
+          "k": "var",
+          "name": "X"
+        }
+      ]
+    }
+  }
+}

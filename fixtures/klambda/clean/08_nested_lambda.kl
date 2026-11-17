@@ -1,0 +1,38 @@
+{
+  "k": "defun",
+  "name": "adder",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "A",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "lam",
+      "params": [
+        {
+          "name": "B",
+          "tag": "plain"
+        }
+      ],
+      "ret": "plain",
+      "body": {
+        "k": "prim",
+        "p": "+",
+        "args": [
+          {
+            "k": "var",
+            "name": "A"
+          },
+          {
+            "k": "var",
+            "name": "B"
+          }
+        ]
+      }
+    }
+  }
+}

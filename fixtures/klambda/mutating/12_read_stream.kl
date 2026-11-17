@@ -1,0 +1,22 @@
+{
+  "k": "defun",
+  "name": "slurp",
+  "fn": {
+    "k": "lam",
+    "params": [],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "read",
+      "args": [
+        {
+          "k": "lit",
+          "lit": {
+            "t": "symbol",
+            "v": "stdin"
+          }
+        }
+      ]
+    }
+  }
+}

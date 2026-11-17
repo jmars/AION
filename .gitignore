@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+
+# Downloaded model weights never enter the repository.
+models/
+
+# SQLite telemetry artefacts (tests use tmp dirs; a live run writes here).
+telemetry/*.db
+telemetry/*.db-wal
+telemetry/*.db-shm
+
+# Lean build artefacts (the aion/lean lake project).
+lean/.lake/
+lean/bin/
+aion/lean/.lake/
+aion/lean/bin/

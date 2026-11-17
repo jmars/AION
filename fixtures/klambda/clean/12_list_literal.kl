@@ -1,0 +1,34 @@
+{
+  "k": "defun",
+  "name": "seed",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "X",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "cons",
+      "hd": {
+        "k": "var",
+        "name": "X"
+      },
+      "tl": {
+        "k": "cons",
+        "hd": {
+          "k": "lit",
+          "lit": {
+            "t": "int",
+            "v": 0
+          }
+        },
+        "tl": {
+          "k": "nil"
+        }
+      }
+    }
+  }
+}

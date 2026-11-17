@@ -1,0 +1,24 @@
+{
+  "k": "defun",
+  "name": "run-it",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "X",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "eval",
+      "args": [
+        {
+          "k": "var",
+          "name": "X"
+        }
+      ]
+    }
+  }
+}

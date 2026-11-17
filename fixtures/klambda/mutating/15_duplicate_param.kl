@@ -1,0 +1,32 @@
+{
+  "k": "defun",
+  "name": "twice-bound",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "X",
+        "tag": "plain"
+      },
+      {
+        "name": "X",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "cons",
+      "args": [
+        {
+          "k": "var",
+          "name": "X"
+        },
+        {
+          "k": "var",
+          "name": "X"
+        }
+      ]
+    }
+  }
+}

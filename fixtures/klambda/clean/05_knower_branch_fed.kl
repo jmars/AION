@@ -1,0 +1,60 @@
+{
+  "k": "defun",
+  "name": "relay-branch",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "K",
+        "tag": "knower"
+      }
+    ],
+    "ret": "knower",
+    "body": {
+      "k": "if",
+      "c": {
+        "k": "prim",
+        "p": "=",
+        "args": [
+          {
+            "k": "lit",
+            "lit": {
+              "t": "int",
+              "v": 1
+            }
+          },
+          {
+            "k": "lit",
+            "lit": {
+              "t": "int",
+              "v": 1
+            }
+          }
+        ]
+      },
+      "t": {
+        "k": "prim",
+        "p": "feed",
+        "args": [
+          {
+            "k": "var",
+            "name": "K"
+          }
+        ]
+      },
+      "e": {
+        "k": "prim",
+        "p": "feed",
+        "args": [
+          {
+            "k": "lit",
+            "lit": {
+              "t": "int",
+              "v": 0
+            }
+          }
+        ]
+      }
+    }
+  }
+}

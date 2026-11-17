@@ -1,0 +1,31 @@
+{
+  "k": "defun",
+  "name": "shout",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "S",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "cn",
+      "args": [
+        {
+          "k": "var",
+          "name": "S"
+        },
+        {
+          "k": "lit",
+          "lit": {
+            "t": "string",
+            "v": "!"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,19 @@
+name = "aion"
+version = "0.1.0"
+defaultTargets = ["Aion", "guard-check"]
+
+# PATH DEPENDENCY on the read-only dcare lake project (the formal spec this
+# guard mirrors). MEASURED with Lake 5.0.0-src / Lean 4.35.0: a TOML
+# `[[require]]` takes `name` (the dependency's own package name, from its
+# lakefile) plus `path` relative to THIS lakefile's directory; the lane
+# worktree checks out the whole repo, so dcare IS present at ../../dcare/lean.
+[[require]]
+name = "Dcare"
+path = "../../dcare/lean"
+
+[[lean_lib]]
+name = "Aion"
+
+[[lean_exe]]
+name = "guard-check"
+root = "Aion.Main"

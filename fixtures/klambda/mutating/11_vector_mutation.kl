@@ -1,0 +1,44 @@
+{
+  "k": "defun",
+  "name": "vector-write",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "I",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "<-",
+      "args": [
+        {
+          "k": "prim",
+          "p": "absvector",
+          "args": [
+            {
+              "k": "lit",
+              "lit": {
+                "t": "int",
+                "v": 8
+              }
+            }
+          ]
+        },
+        {
+          "k": "var",
+          "name": "I"
+        },
+        {
+          "k": "lit",
+          "lit": {
+            "t": "int",
+            "v": 0
+          }
+        }
+      ]
+    }
+  }
+}

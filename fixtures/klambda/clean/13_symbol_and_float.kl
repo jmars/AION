@@ -1,0 +1,44 @@
+{
+  "k": "defun",
+  "name": "label",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "N",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "cons",
+      "hd": {
+        "k": "lit",
+        "lit": {
+          "t": "symbol",
+          "v": "answer"
+        }
+      },
+      "tl": {
+        "k": "cons",
+        "hd": {
+          "k": "lit",
+          "lit": {
+            "t": "float",
+            "v": "1.5"
+          }
+        },
+        "tl": {
+          "k": "cons",
+          "hd": {
+            "k": "var",
+            "name": "N"
+          },
+          "tl": {
+            "k": "nil"
+          }
+        }
+      }
+    }
+  }
+}

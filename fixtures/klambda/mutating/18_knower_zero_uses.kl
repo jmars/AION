@@ -1,0 +1,21 @@
+{
+  "k": "defun",
+  "name": "drop-it",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "K",
+        "tag": "knower"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "lit",
+      "lit": {
+        "t": "int",
+        "v": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "k": "defun",
+  "name": "shadow",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "K",
+        "tag": "knower"
+      }
+    ],
+    "ret": "knower",
+    "body": {
+      "k": "prim",
+      "p": "feed",
+      "args": [
+        {
+          "k": "app",
+          "fn": {
+            "k": "lam",
+            "params": [
+              {
+                "name": "K",
+                "tag": "plain"
+              }
+            ],
+            "ret": "plain",
+            "body": {
+              "k": "var",
+              "name": "K"
+            }
+          },
+          "args": [
+            {
+              "k": "lit",
+              "lit": {
+                "t": "int",
+                "v": 3
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

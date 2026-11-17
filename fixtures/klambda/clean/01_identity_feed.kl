@@ -1,0 +1,24 @@
+{
+  "k": "defun",
+  "name": "relay-once",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "K",
+        "tag": "knower"
+      }
+    ],
+    "ret": "knower",
+    "body": {
+      "k": "prim",
+      "p": "feed",
+      "args": [
+        {
+          "k": "var",
+          "name": "K"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "k": "defun",
+  "name": "emit-byte",
+  "fn": {
+    "k": "lam",
+    "params": [
+      {
+        "name": "B",
+        "tag": "plain"
+      }
+    ],
+    "ret": "plain",
+    "body": {
+      "k": "prim",
+      "p": "write-byte",
+      "args": [
+        {
+          "k": "lit",
+          "lit": {
+            "t": "int",
+            "v": 65
+          }
+        }
+      ]
+    }
+  }
+}
