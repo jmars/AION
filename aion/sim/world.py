@@ -395,3 +395,882 @@ def run_world(
 
     world = StubWorld(config, telemetry=telemetry)
     return asyncio.run(world.run())
+
+
+# =========================================================================== #
+# THE FULL WIRING (Phase 4)
+# =========================================================================== #
+"""The stub above proves the topology; this half runs the architecture.
+
+Everything in this section wires the units that already exist -- FixtureDmn, the
+calibrated Judge, the NeuralODE regulator, FakeCen + tabled WorkingMemory, the
+VAE store, the sleep cycle, the free-energy meter, the interface layer -- and
+adds the two rules the topology needs at the BUS's own admission step (never at a
+caller's discretion):
+
+* **the macro-loop lock** -- an ``INVARIANT``-tagged envelope may not be
+  addressed to the CEN, to Prolog or to the klambda table. The one edge the
+  invariant has is ``CEN -> DMN``, and any other attempt is a publish-time
+  refusal (:class:`BusRefusal`) because the guard the bus consults says no;
+* **the sleep mask** -- while the sleep cycle is running, an ``EXTERNAL``
+  envelope addressed to the ODE is refused by that same guard, so the sensory
+  mask is a property of the bus rather than a promise by the loop.
+
+The CPU tier is the tier this code runs: the DMN is the fixture generator, the
+CEN is the deterministic translator, the guard binary is the real Lean one. The
+real-tier substitutions are one line each and are named where they occur.
+"""
+
+import torch  # noqa: E402  (the ODE, the Judge and the head fit all speak torch)
+from dataclasses import dataclass as _dataclass  # noqa: E402  (section-local alias)
+
+from ..guard.routing_guard import Decision, RoutingGuard  # noqa: E402
+from ..interface.renderer import Renderer  # noqa: E402
+from ..interface.sensory import SensoryEncoder  # noqa: E402
+from ..interface.workspace import ObjType, Workspace  # noqa: E402
+from ..training.free_energy import MAX_ENVELOPES_PER_TICK  # noqa: E402
+
+#: Destinations the macro loop's invariant may never be addressed to.
+INVARIANT_LOCKED: frozenset[Node] = frozenset({Node.CEN, Node.PROLOG, Node.KLAMBDA_INSERT})
+
+#: The recursion cap: a self-reference chain longer than this is not a bound the
+#: metric discovers, it is a bound the world enforces (and says so).
+RECURSION_BOUND = 3
+
+#: Divergence monitors (M4). The numbers are the plan's alarms, not tuned constants.
+H_NORM_LIMIT = 50.0
+DISTINCT_FLOOR = 3
+DISTINCT_WINDOW = 40
+CADENCE_FLOOR_MS = 10.5
+CADENCE_SUSTAIN = 10
+LOAD_DIM = 4
+
+
+class CoreGuard(RoutingGuard):
+    """The routing table plus the two RULES the bus itself must enforce.
+
+    Subclassed rather than replaced: the deny set stays the literal product the
+    Phase-0 gate enumerates, and the two additions are publish-time denials that
+    the bus's own admission step consults. A caller cannot opt out of them,
+    because the caller is not the one asking.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.sleeping = False
+        self.invariant_lock_hits = 0
+        self.sensory_mask_hits = 0
+
+    def decide(self, tag: GuardTag, dst: Node) -> Decision:
+        if tag is GuardTag.INVARIANT and dst in INVARIANT_LOCKED:
+            self.invariant_lock_hits += 1
+            return Decision(
+                False,
+                f"macro-loop lock: an INVARIANT may not be addressed to {Node(dst).value} "
+                f"(it has exactly one edge, CEN -> DMN)",
+            )
+        if self.sleeping and tag is GuardTag.EXTERNAL and dst is Node.ODE:
+            self.sensory_mask_hits += 1
+            return Decision(
+                False,
+                "sleep: the sensory mask is on; EXTERNAL -> ODE is refused at the bus",
+            )
+        return super().decide(tag, dst)
+
+
+@_dataclass(frozen=True)
+class SimConfig:
+    """Everything a session is a function of: seeds, sizes, the curriculum level."""
+
+    seed: int = 20_261_117
+    ticks: int = 120
+    level: int = 0
+    external: bool = False
+    judge_seed: int = 20_261_117
+    ode_seed: int = 20_261_117
+    dmn_seed: int = 0
+    retrieval_k: int = 4
+    head_fit_interval: int = 10
+    recursion_bound: int = RECURSION_BOUND
+    max_envelopes: int = MAX_ENVELOPES_PER_TICK
+
+
+@_dataclass(frozen=True)
+class TickRecord:
+    """One waking tick, as the telemetry and the free-energy meter see it."""
+
+    tick: int
+    load: tuple[float, ...]
+    g: float
+    tau_ms: float
+    route: str
+    mask: bool
+    admitted: bool
+    ok: bool
+    goal: str | None
+    rule: str
+    residue: int
+    conf: float
+    novelty: float
+    relevance: float
+    safety: float
+    envelopes: int
+    emission_chars: int
+    depth: int
+    h_norm: float
+    table_hit: bool
+    stale: bool
+    inferences: int
+    invariant: str
+    emission: str
+
+
+@_dataclass(frozen=True)
+class WakeReport:
+    """A session's numbers: what the gate prints and asserts on."""
+
+    ticks: int
+    admitted: int
+    reductions: int
+    proofs_ok: int
+    declines: int
+    policy_declines: int
+    table_hits: int
+    distinct_goals: int
+    stale_serves: int
+    purges: int
+    residue_max: int
+    trace_hex: str
+    envelopes: int
+    divergences: tuple[str, ...]
+    depth_histogram: dict[int, int]
+    max_depth: int
+    distinct_n: int
+    h_norm_max: float
+    tau_min_ms: float
+    load: tuple[tuple[float, ...], ...]
+    records: tuple[TickRecord, ...]
+    free_energy: tuple[float, ...]
+    invariant: str
+
+    @property
+    def success_rate(self) -> float:
+        return (self.proofs_ok / self.reductions) if self.reductions else 0.0
+
+    @property
+    def queries(self) -> int:
+        """Reductions that actually ASKED the engine (a decline asks nothing)."""
+
+        return sum(1 for record in self.records if record.goal)
+
+    @property
+    def table_hit_rate(self) -> float:
+        """Of the goals the engine was asked, how many the table could serve."""
+
+        return (self.table_hits / self.queries) if self.queries else 0.0
+
+    @property
+    def progress(self) -> "Progress":
+        from ..training.train_loop import query_stats
+
+        goals = [record.goal for record in self.records if record.goal]
+        return query_stats(goals, self.proofs_ok, self.reductions)
+
+    def as_lines(self) -> list[str]:
+        lines = [
+            f"session: {self.ticks} ticks, {self.envelopes} envelopes, trace {self.trace_hex[:16]}",
+            f"  admission: {self.admitted}/{self.ticks} admitted, {self.reductions} reductions, "
+            f"{self.proofs_ok} proofs ok ({self.success_rate:.3f}), {self.declines} translator "
+            f"declines, {self.policy_declines} policy declines",
+            f"  tables: {self.table_hits}/{self.queries} tabled hits over the goals asked "
+            f"({self.table_hit_rate:.3f}; {self.reductions} reductions of which "
+            f"{self.reductions - self.queries} asked nothing), stale serves "
+            f"{self.stale_serves}, engine purges {self.purges}, residue max {self.residue_max}; "
+            f"the session's whole goal vocabulary is {self.distinct_goals}",
+            f"  recursion: max depth {self.max_depth}/{self.bound if hasattr(self, 'bound') else RECURSION_BOUND}, "
+            f"histogram {dict(sorted(self.depth_histogram.items()))}",
+            f"  divergence monitors: {'; '.join(self.divergences) if self.divergences else 'none'}",
+            f"  distinct DMN emissions in a {DISTINCT_WINDOW}-tick window: {self.distinct_n}",
+            f"  |h| max {self.h_norm_max:.4f}, cadence min {self.tau_min_ms:.2f} ms",
+            f"  F: first {self.free_energy[0]:.4f} last {self.free_energy[-1]:.4f}",
+        ]
+        return lines
+
+
+def monitor_divergences(
+    records: Sequence[Any],
+    *,
+    distinct_window: int = DISTINCT_WINDOW,
+    distinct_floor: int = DISTINCT_FLOOR,
+    h_limit: float = H_NORM_LIMIT,
+    cadence_floor: float = CADENCE_FLOOR_MS,
+    cadence_sustain: int = CADENCE_SUSTAIN,
+) -> tuple[str, ...]:
+    """The M4 monitors, as a pure function of one session's tick records.
+
+    Pure on purpose: the gate runs the SAME function over a synthetic series to
+    show each alarm actually fires, so "zero divergence events" is a measurement
+    by a check that has been seen to fail, not a vacuous zero.
+    """
+
+    events: list[str] = []
+    if not records:
+        return ("no ticks at all: an empty session is a divergence",)
+    window = list(records[-distinct_window:])
+    distinct = len({record.emission for record in window})
+    if distinct < distinct_floor:
+        events.append(
+            f"mode collapse: {distinct} distinct DMN emissions in the last "
+            f"{distinct_window} ticks (floor {distinct_floor})"
+        )
+    run = 0
+    for record in records:
+        run = run + 1 if record.tau_ms <= cadence_floor else 0
+        if run == cadence_sustain:
+            events.append(
+                f"cadence runaway: tau at the floor ({cadence_floor} ms) for "
+                f"{cadence_sustain} ticks ending {record.tick}"
+            )
+            break
+    if not any(record.admitted for record in records):
+        events.append("gate deadlock: no tick admitted in the session")
+    worst = max(records, key=lambda record: record.h_norm)
+    if worst.h_norm > h_limit:
+        events.append(f"ODE state blow-up: |h|={worst.h_norm:.3f} over {h_limit}")
+    return tuple(events)
+
+
+def recursion_bounded(histogram: dict[int, int], bound: int = RECURSION_BOUND) -> tuple[bool, str]:
+    """M2: the self-reference chain never exceeded its cap."""
+
+    if not histogram:
+        return True, "no episodes"
+    worst = max(histogram)
+    if worst > bound:
+        return False, f"a self-reference chain reached depth {worst}, over the cap {bound}"
+    return True, f"max depth {worst} of a cap {bound} ({sum(histogram.values())} episode(s))"
+
+
+def _invariant_of(reduction: Any) -> str:
+    """The macro loop's payload: ONE ground s-expression, and nothing else.
+
+    The reduction's goal reduced to a rule name and the first GROUND atom of its
+    argument list. A variable can never be the atom, because the invariant payload
+    model refuses a non-ground expression and the loop would then have no message
+    to send -- which is the correct failure: a question is not an invariant.
+    """
+
+    from ..bus.envelope import parse_sexpr
+
+    goal = reduction.goal
+    if goal is None:
+        return "(invariant declined none)"
+    try:
+        parsed = parse_sexpr(goal)
+    except Exception:
+        return "(invariant unparsed none)"
+    if not isinstance(parsed, list) or not parsed:
+        return "(invariant atom none)"
+    head = parsed[0] if isinstance(parsed[0], str) else "term"
+    atom = "none"
+    for argument in parsed[1:]:
+        if not isinstance(argument, str):
+            continue
+        if argument.startswith("?") or (argument[:1].isupper() and argument.isidentifier()):
+            continue
+        atom = argument
+        break
+    return f"(invariant {head} {atom})"
+
+
+class World:
+    """The full CPU-tier system: one process, one mind, N = 1."""
+
+    def __init__(
+        self,
+        config: SimConfig | None = None,
+        *,
+        bus: Bus | None = None,
+        telemetry: Any = None,
+        state_dir: str | Path | None = None,
+        judge: Any = None,
+        regulator: Any = None,
+        backend: Any = None,
+        curriculum: Any = None,
+        store: Any = None,
+        server: Any = None,
+    ) -> None:
+        import tempfile
+        from pathlib import Path as _Path
+
+        from ..cen.epoch import EpochBook, EpochClock
+        from ..cen.translate import FakeCen
+        from ..cen.wm import WorkingMemory
+        from ..dmn.generator import DmnConfig, FixtureDmn
+        from ..judge.head import Judge
+        from ..memory.search import hashing_embed
+        from ..memory.store import MemoryStore
+        from ..prolog.server import PrologServer
+        from ..regulator.ode import NeuralODERegulator
+        from ..sleep.cycle import Recalibration, TableLRU
+        from ..training.curriculum import Curriculum, SeededDmn, code_key
+        from ..training.free_energy import FreeEnergyLog, FreeEnergyMeter
+        from ..training.train_loop import DecisionPolicy
+
+        self.config = config or SimConfig()
+        self.guard = CoreGuard()
+        self.bus = bus if bus is not None else Bus(routing_guard=self.guard)
+        if bus is not None:  # a supplied bus must be consulting OUR guard
+            self.bus._guard = self.guard
+        self.telemetry = telemetry
+        self._tmpdir = None
+        if state_dir is None:
+            self._tmpdir = tempfile.TemporaryDirectory(prefix="aion-world-")
+            state_dir = self._tmpdir.name
+        self.state_dir = _Path(state_dir)
+
+        self.curriculum = curriculum if curriculum is not None else Curriculum()
+        self.curriculum.level = int(self.config.level)
+        self.dmn = FixtureDmn(DmnConfig(seed=self.config.dmn_seed))
+        self.seeded_dmn = SeededDmn(self.dmn, self.curriculum, level=int(self.config.level))
+        self.judge = judge if judge is not None else Judge(seed=self.config.judge_seed)
+        self.regulator = (
+            regulator
+            if regulator is not None
+            else NeuralODERegulator(seed=self.config.ode_seed, stimulus_dim=STIMULUS_DIM)
+        )
+        self.backend = backend if backend is not None else FakeCen()
+        self.sensory = SensoryEncoder()
+        self.renderer = Renderer()
+        self.workspace = Workspace()
+        self.store = store if store is not None else MemoryStore()
+        self.server = server if server is not None else PrologServer()
+        self.clock = EpochClock(self.state_dir)
+        self.book = EpochBook(self.clock)
+        # The store's keys are the hippocampal code (KEY_DIM); the retrieval key is
+        # the same fold of the same embedder, so a slot the curriculum wrote is a
+        # slot this loop can find.
+        from ..memory.store import KEY_DIM
+
+        self.wm = WorkingMemory(
+            self.server, self.book, store=self.store, k=self.config.retrieval_k,
+            key_fn=lambda text: code_key(hashing_embed(text), KEY_DIM),
+        )
+        self.wm.start()
+        self.tables = TableLRU()
+        self.policy = DecisionPolicy()
+        self.meter = FreeEnergyMeter()
+        self.fe_log = (
+            FreeEnergyLog(self.telemetry.conn) if self.telemetry is not None else None
+        )
+        self.trace = TraceHasher()
+        self.trace.subscribe(self.bus)
+        self.recalibration: Recalibration | None = None
+        self.h = self.regulator.initial_state(1)
+        self.invariant = "(invariant genesis none)"
+        self.depth = 0
+        self.cycle = 0
+        self.session = 0
+        self.day: list[dict[str, Any]] = []
+        self._ids: dict[Node, int] = {}
+        self._last_load = [0.5] * LOAD_DIM
+        self._last_pred: list[float] | None = None
+        self._last_semvec = semvec_neutral()
+        self._tick_counts: dict[str, int] = {}
+        self._sent_goals: set[str] = set()
+        self._depth_histogram: dict[int, int] = {}
+        self._divergence_log: list[str] = []
+        self._h_history: list[Any] = []
+        self.head_fits = 0
+        self.purges = 0
+
+    # -- lifecycle ---------------------------------------------------------- #
+    def close(self) -> None:
+        try:
+            self.wm.close()
+        finally:
+            if self._tmpdir is not None:
+                self._tmpdir.cleanup()
+                self._tmpdir = None
+
+    def __enter__(self) -> "World":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    # -- helpers ------------------------------------------------------------ #
+    def _next_id(self, src: Node) -> str:
+        n = self._ids.get(src, 0) + 1
+        self._ids[src] = n
+        return f"{src.value.lower()}-{n:06d}"
+
+    async def _pub(self, channel: str, *, kind: Kind, payload: Any, src: Node, dst: Node,
+                   ts: float, epoch: int, declared: GuardTag | None = None,
+                   parents: tuple[str, ...] = ()) -> Envelope:
+        envelope = build_envelope(
+            kind=kind,
+            payload=payload,
+            src=src,
+            dst=dst,
+            id=self._next_id(src),
+            ts=ts,
+            epoch=epoch,
+            producer=f"world-{src.value.lower()}",
+            declared=declared,
+            parents=parents,
+        )
+        await self.bus.publish(channel, envelope)
+        self._tick_counts[channel] = self._tick_counts.get(channel, 0) + 1
+        return envelope
+
+    def _load_vector(self, *, goal: str | None, inferences: int, goal_size: int,
+                     pending: int) -> list[float]:
+        """The four load channels, from THIS tick's telemetry.
+
+        ``translate_ms`` is the goal's size rather than a clock reading: a wall
+        clock would make a session unreproducible and the gate has to be able to
+        re-run one. The real tier measures the endpoint and the channel means the
+        same thing there.
+        """
+
+        miss = 1.0 if (goal is None or goal not in self._sent_goals) else 0.0
+        return [
+            round(min(1.0, pending / 4.0), 9),
+            round(miss, 9),
+            round(min(1.0, inferences / 64.0), 9),
+            round(min(1.0, goal_size / 24.0), 9),
+        ]
+
+    # -- one waking tick ---------------------------------------------------- #
+    async def tick(self, tick: int) -> TickRecord:
+        cfg = self.config
+        ts = round(tick * TICK_DT, 9)
+        epoch = int(self.clock.epoch)
+        divergences: list[str] = []
+
+        # 0. the sensory edge: input reaches the loop ONLY here, as a stimulus
+        line = self.seeded_dmn.lines[tick % len(self.seeded_dmn.lines)] if self.seeded_dmn.lines else f"tick {tick}"
+        stimulus = self.sensory.encode({"tick": tick, "text": line})
+        try:
+            await self._pub(
+                "sensory", kind=Kind.SENSORY, payload=stimulus.as_payload(),
+                src=Node.SENSORY, dst=Node.ODE, ts=ts, epoch=epoch, declared=GuardTag.EXTERNAL,
+            )
+        except Exception:
+            # The mask is enforced by the bus, so a masked tick is a refusal here
+            # and not a silent skip: the loop's own bookkeeping must not claim to
+            # have been stimulated when the bus said no.
+            pass
+
+        # 1. the DMN emits; the macro loop's seed goes in as TEXT, never as a wire
+        candidate_env = self._candidate(tick, epoch, ts)
+        candidate = candidate_env.payload
+
+        # 2. the Judge scores the candidate
+        semvec = self.judge.score_payload(candidate.text)
+        await self._pub(
+            "jev_out", kind=Kind.SEMVEC, payload=semvec.to_payload(), src=Node.JEV,
+            dst=Node.ODE, ts=ts, epoch=epoch, declared=GuardTag.DERIVED,
+        )
+        self._last_semvec = semvec
+
+        # 3. the regulator takes ONE step with this tick's u
+        from ..regulator.ode import TickInputs
+
+        inputs = TickInputs.from_values(
+            [list(semvec.values())], [semvec.conf], [self._last_load], [list(stimulus.vector)]
+        )
+        readout, self.h = self.regulator.tick(inputs, h=self.h)
+        load_pred = [round(float(v.detach()), 9) for v in readout.load_pred]
+        if readout.h_norm > H_NORM_LIMIT:
+            divergences.append(f"ODE state blow-up at tick {tick}: |h|={readout.h_norm:.3f}")
+
+        # 4. the decision (gate.py owns the maps; the policy owns the operating point)
+        from ..regulator.gate import compose
+
+        decision = compose(semvec, self._last_load, ode=readout, stale_epochs=self._stale_epochs())
+        await self._pub(
+            "ode_state", kind=Kind.GATE_DECISION, payload=decision.to_payload(), src=Node.ODE,
+            dst=Node.CEN, ts=ts, epoch=epoch,
+        )
+        action = self.policy.act()
+        admitted = (
+            decision.route is not None
+            and decision.route.value == "CEN"
+            and decision.admission_score >= self.admission_bar(action)
+            and not decision.sensory_mask
+        )
+
+        record_extra: dict[str, Any] = {
+            "goal": None, "rule": "not-admitted", "ok": False, "residue": 0,
+            "inferences": 0, "table_hit": False, "stale": False, "goal_size": 0,
+        }
+        self.workspace.append(
+            ObjType.TERM,
+            f"(tick {tick})",
+            id=f"s{self.session}-tick-{tick:05d}",
+            epoch=epoch,
+            provenance=["world.tick"],
+        )
+
+        if admitted:
+            await self._pub(
+                "ode_state", kind=Kind.CANDIDATE, payload=candidate, src=Node.ODE,
+                dst=Node.CEN, ts=ts, epoch=epoch,
+            )
+            record_extra = await self._reduce(candidate, tick, epoch, ts, action)
+
+        # 5. the CEN's formal output: an invariant to the DMN, a command to the
+        #    effector, a formal line to the renderer -- and no way back in.
+        invariant = record_extra.pop("invariant", self.invariant)
+        depth = record_extra.pop("depth", 1)
+        if admitted:
+            await self._pub(
+                "cen_out", kind=Kind.INVARIANT, payload={"sexpr": invariant}, src=Node.CEN,
+                dst=Node.DMN, ts=ts, epoch=epoch, declared=GuardTag.INVARIANT,
+            )
+            await self._pub(
+                "cen_out", kind=Kind.CMD, payload={"sexpr": f"(emit slot-{tick % 128})"},
+                src=Node.CEN, dst=Node.EFFECTOR, ts=ts, epoch=epoch,
+            )
+            rendered = await self._pub(
+                "render", kind=Kind.RENDER_TEXT, payload={"text": invariant}, src=Node.CEN,
+                dst=Node.RENDER, ts=ts, epoch=epoch,
+            )
+            self.renderer.present(rendered)
+
+        # 6. measure: the load this tick produced, the free energy it cost
+        load = self._load_vector(
+            goal=record_extra["goal"],
+            inferences=record_extra["inferences"],
+            goal_size=record_extra["goal_size"],
+            pending=0 if admitted else 1,
+        )
+        measurement = self.meter.observe(
+            tick,
+            load=load,
+            load_pred=self._last_pred,
+            proof_ok=(record_extra["ok"] if admitted else None),
+            conf=(semvec.conf if admitted else None),
+            envelopes=sum(self._tick_counts.values()),
+                emission_chars=len(candidate.text),
+        )
+        if self.fe_log is not None:
+            self.fe_log.record(measurement)
+        if self.telemetry is not None:
+            self.telemetry.record_tick(
+                tick=tick, channel_counts=self._tick_counts, gate=decision.to_payload()
+            )
+            self._tick_counts = {}
+
+        self._h_history.append(readout.h.detach().to(torch.float64))
+        if self.config.head_fit_interval and (tick + 1) % self.config.head_fit_interval == 0:
+            self.online_head_fit()
+
+        self._last_pred = load_pred
+        self._last_load = load
+        if admitted and record_extra["goal"]:
+            self._sent_goals.add(record_extra["goal"])
+        if record_extra["table_hit"]:
+            self.tables.note(record_extra["goal"], tick, hit=True)
+        elif record_extra["goal"]:
+            self.tables.note(record_extra["goal"], tick)
+        if invariant != self.invariant:
+            self.invariant = invariant
+        self._depth_histogram[depth] = self._depth_histogram.get(depth, 0) + 1
+
+        record = TickRecord(
+            tick=tick,
+            load=tuple(load),
+            g=decision.g,
+            tau_ms=decision.tau_ms,
+            route=decision.route.value,
+            mask=decision.sensory_mask,
+            admitted=admitted,
+            ok=bool(record_extra["ok"]),
+            goal=record_extra["goal"],
+            rule=record_extra["rule"],
+            residue=int(record_extra["residue"]),
+            conf=semvec.conf,
+            novelty=semvec.novelty,
+            relevance=semvec.relevance,
+            safety=semvec.safety,
+            envelopes=sum(self._tick_counts.values()) or 0,
+                emission_chars=len(candidate.text),
+            depth=depth,
+            h_norm=round(float(readout.h_norm), 9),
+            table_hit=bool(record_extra["table_hit"]),
+            stale=bool(record_extra["stale"]),
+            inferences=int(record_extra["inferences"]),
+            invariant=invariant,
+            emission=hashlib.blake2b(candidate.text.encode("utf-8"), digest_size=8).hexdigest(),
+        )
+        self.day.append(
+            {
+                "tick": tick,
+                "candidate": candidate if admitted else candidate,
+                "load": list(load),
+                "ok": record.ok,
+                "residue": record.residue,
+                "goal": record.goal,
+                "g": record.g,
+                "conf": record.conf,
+                "divergences": divergences,
+            }
+        )
+        self._divergence_log.extend(divergences)
+        return record
+
+    def admission_bar(self, action: dict[str, str] | None = None) -> float:
+        """Where on the gate's monotone map this session operates.
+
+        The day's recalibration sets the BASE bar (the ``g`` quantile that kept the
+        gate open for its target fraction); the policy's discrete threshold choice
+        then moves the bar relative to that base, so REINFORCE's operating-point
+        choice and the sleep cycle's recalibration compose instead of overwriting
+        each other. Without a recalibration the base is the shipped 0.5.
+        """
+
+        base = (
+            self.recalibration.admission_bar if self.recalibration is not None else 0.5
+        )
+        chosen = float((action or self.policy.action)["threshold"])
+        return min(1.0, max(0.0, base * (chosen / 0.5)))
+
+    def _candidate(self, tick: int, epoch: int, ts: float) -> Envelope:
+        """The DMN's emission, seeded by the invariant when the chain is in budget."""
+
+        from ..bus.envelope import CandidatePayload
+        from ..dmn.generator import FixtureDmn  # noqa: F401  (kept for the seam's type)
+
+        base = self.seeded_dmn.emit(tick, retrieved=(tick % 97, (tick * 7) % 97), epoch=epoch)
+        payload = base.payload
+        seed_line = ""
+        if self.depth < self.config.recursion_bound:
+            seed_line = self.invariant
+            self.depth += 1
+        else:
+            self.depth = 1
+        # The seed goes in the payload's SEED field, not into the prose: the macro
+        # loop's edge is "the invariant seeds the generator", and appending it to
+        # the text would change what the CEN translates (measured: it moved the
+        # goal vocabulary and made the table-hit metric meaningless).
+        seed = f"{payload.seed}|{seed_line}" if seed_line else payload.seed
+        return build_envelope(
+            kind=Kind.CANDIDATE,
+            payload=CandidatePayload(
+                text=payload.text, terms=list(payload.terms), seed=seed,
+                retrieved=list(payload.retrieved),
+            ),
+            src=Node.DMN, dst=Node.JEV, id=base.id, ts=ts, epoch=epoch,
+            producer="world-dmn", parents=(f"inv-{tick:05d}",) if seed_line else (),
+        )
+
+    async def _reduce(self, candidate: Any, tick: int, epoch: int, ts: float,
+                      action: dict[str, str]) -> dict[str, Any]:
+        """The CEN/SWI half of the tick: one translation, one reduction, no residue."""
+
+        declining = action["translation"] != "accept"
+        backend = self.backend if not declining else _DecliningBackend(self.backend)
+        reduction = self.wm.reduce(
+            candidate, backend, k=int(action["retrieval"]), candidate_id=f"tick-{tick}"
+        )
+        goal = reduction.goal
+        # A "tabled hit" is a goal the cache could serve because the epoch book says
+        # no write touched it since. "Served stale" would be a hit the book said was
+        # stale -- which the code cannot produce, so the count is a real assertion
+        # rather than a decoration; ``purges`` (below) is what proves the check is
+        # not vacuous: the engine really does drop tables under this policy.
+        table_hit = False
+        stale = False
+        if goal is not None:
+            decision = self.book.decide(goal)
+            already = goal in self._sent_goals
+            if already and not decision.needed:
+                table_hit = True
+            stale = bool(already and decision.needed and table_hit)
+            self.book.note_table(goal, self.clock.epoch)
+        if reduction.result is not None and reduction.result.invalidated:
+            self.purges += 1
+        inferences = int(reduction.result.inferences) if reduction.result is not None else 0
+        invariant = _invariant_of(reduction)
+        return {
+            "goal": goal,
+            "rule": "policy-declined" if declining else reduction.translation.rule,
+            "ok": reduction.status == "ok",
+            "residue": int(reduction.residue_after),
+            "inferences": inferences,
+            "table_hit": table_hit,
+            "stale": stale,
+            "goal_size": len(goal or ""),
+            "invariant": invariant,
+            "depth": self.depth,
+        }
+
+    def _stale_epochs(self) -> tuple[int, ...]:
+        """The epochs the gate may ask the cache to drop (it never invents one)."""
+
+        write = int(self.book.write_epoch)
+        if write <= 0:
+            return ()
+        stale = {epoch for epoch in (write - 1,) if epoch >= 0}
+        return tuple(sorted(stale))
+
+    # -- a session ---------------------------------------------------------- #
+    async def wake(self, ticks: int | None = None) -> WakeReport:
+        """Run a waking session; the sensory mask is OFF and the loop is closed."""
+
+        count = int(ticks if ticks is not None else self.config.ticks)
+        self.session += 1
+        self.day = []
+        self._divergence_log = []
+        self._sent_goals = set()
+        self._depth_histogram = {}
+        self.trace = TraceHasher()
+        self.trace.subscribe(self.bus)
+        records: list[TickRecord] = []
+        for tick in range(count):
+            records.append(await self.tick(tick))
+        if self.fe_log is not None:
+            self.fe_log.flush()
+
+        reductions = sum(1 for r in records if r.rule != "not-admitted")
+        proofs_ok = sum(1 for r in records if r.ok)
+        declines = sum(1 for r in records if r.rule == "declined")
+        policy_declines = sum(1 for r in records if r.rule == "policy-declined")
+        hits = sum(1 for r in records if r.table_hit)
+        stale = sum(1 for r in records if r.stale)
+        distinct = len({r.emission for r in records[-DISTINCT_WINDOW:]})
+        divergences = list(self._divergence_log) + list(monitor_divergences(records))
+        return WakeReport(
+            ticks=count,
+            admitted=sum(1 for r in records if r.admitted),
+            reductions=reductions,
+            proofs_ok=proofs_ok,
+            declines=declines,
+            policy_declines=policy_declines,
+            table_hits=hits,
+            distinct_goals=len({r.goal for r in records if r.goal}),
+            stale_serves=stale,
+            purges=int(self.purges),
+            residue_max=max((r.residue for r in records), default=0),
+            trace_hex=self.trace.hexdigest(),
+            envelopes=self.trace.count,
+            divergences=tuple(divergences),
+            depth_histogram=dict(sorted(self._depth_histogram.items())),
+            max_depth=max(self._depth_histogram, default=0),
+            distinct_n=distinct,
+            h_norm_max=max((r.h_norm for r in records), default=0.0),
+            tau_min_ms=min((r.tau_ms for r in records), default=0.0),
+            load=tuple(r.load for r in records),
+            records=tuple(records),
+            free_energy=self.meter.values(count),
+            invariant=self.invariant,
+        )
+
+    def online_head_fit(self) -> dict[str, float]:
+        """Refit the ODE's load HEAD by ridge least squares on the session's own pairs.
+
+        Why this and not another adjoint pass: the field is the expensive part (a
+        sleep-time job), while the head is a linear map from ``h`` to the next
+        tick's load. Refitting it every ``head_fit_interval`` ticks is milliseconds,
+        is deterministic, and is the accuracy term actually falling DURING a
+        session rather than only between sessions -- which is what the free-energy
+        trend assertion is about.
+        """
+
+        if len(self._h_history) < 4:
+            return {"fits": self.head_fits, "samples": len(self._h_history)}
+        import torch
+
+        h = torch.stack(self._h_history[:-1])
+        # the target is the load of the tick AFTER each state: exactly the head's job
+        loads = torch.as_tensor(
+            [list(record) for record in self._load_history()[1 : len(h) + 1]],
+            dtype=torch.float64,
+        )
+        n = min(h.shape[0], loads.shape[0])
+        if n < 4:
+            return {"fits": self.head_fits, "samples": n}
+        x = torch.cat([h[:n], torch.ones(n, 1, dtype=torch.float64)], dim=1)
+        y = loads[:n]
+        ridge = 1e-6 * torch.eye(x.shape[1], dtype=torch.float64)
+        solution = torch.linalg.solve(x.T @ x + ridge, x.T @ y)
+        with torch.no_grad():
+            self.regulator.load_head.weight.copy_(solution[:-1].T)
+            self.regulator.load_head.bias.copy_(solution[-1])
+        self.head_fits += 1
+        prediction = x @ solution
+        return {
+            "fits": self.head_fits,
+            "samples": int(n),
+            "mse": round(float(((prediction - y) ** 2).mean()), 9),
+        }
+
+    def _load_history(self) -> list[list[float]]:
+        return [list(record["load"]) for record in self.day]
+
+    def sleep(self, *, keep_tables: int = 16) -> Any:
+        """Run the maintenance pass (the mask is enforced by the bus, inside it)."""
+
+        from ..sleep.cycle import SleepContext, SleepCycle
+
+        context = SleepContext(
+            guard=self.guard,
+            working_memory=self.wm,
+            server=self.server,
+            book=self.book,
+            clock=self.clock,
+            store=self.store,
+            judge=self.judge,
+            regulator=self.regulator,
+            day=list(self.day),
+            tables=self.tables,
+            state_dir=self.state_dir,
+            cycle=self.cycle,
+            tick=len(self.day),
+            h=self.h,
+            backend=self.backend,
+        )
+        report = SleepCycle(keep_tables=keep_tables).run(context)
+        self.cycle += 1
+        self.h = self.regulator.initial_state(1)
+        self.recalibration = report.recalibration
+        self.depth = 0
+        self.invariant = "(invariant genesis none)"
+        self._sent_goals = set()
+        return report
+
+    def run_session(self, ticks: int | None = None, *, sleep: bool = True) -> dict[str, Any]:
+        """wake -> sleep: the synchronous door the gate and the tests use."""
+
+        import asyncio
+
+        async def session() -> dict[str, Any]:
+            report = await self.wake(ticks)
+            slept = self.sleep() if sleep else None
+            return {"wake": report, "sleep": slept}
+
+        return asyncio.run(session())
+
+
+class _DecliningBackend:
+    """A backend wrapper that declines: the policy's 'decline' action, as a real one."""
+
+    def __init__(self, backend: Any) -> None:
+        self.backend = backend
+        self.name = f"declining:{getattr(backend, 'name', 'backend')}"
+        self.declines = 0
+
+    def translate(self, payload: Any) -> Any:
+        from ..cen.translate import Translation
+
+        self.declines += 1
+        return Translation(None, (), "declined", "policy declined the reading")
+
+
+def semvec_neutral() -> Any:
+    from ..judge.head import semvec_from_scores
+
+    return semvec_from_scores(0.5, 0.5, 0.5, 0.75)

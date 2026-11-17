@@ -1,55 +1,259 @@
-# Aion — Tier-2 simulator
+# Aion — a Tier-2 cognitive architecture simulator (CPU tier)
 
-A CPU-tier simulator of the Tier-2 architecture described in the project plan:
-DMN + Semantic Judge (Jev) + ODE regulator + CEN, with the guard NATIVE (routing
-tags on every envelope, insertion-time validation of agent code), an Interface
-Layer, a Sleep cycle, and Prolog as ephemeral working memory over an immutable
-axiomatic core.
+A running simulation of the architecture the project's plan describes: a
+generative DMN, a **calibrated** semantic Judge, a **neural-ODE** regulator, a CEN
+that translates fuzzy output into one strict Prolog query, **tabled SWI-Prolog as
+ephemeral working memory over an immutable axiom core**, an Interface Layer, a
+Sleep cycle, and a guard that is **native** at two places — the routing table on
+the bus and a **Lean-compiled** validator on the insertion path.
 
-**This README is a skeleton** — the a4-e2e unit finalizes it. It records the
-Phase-0 substrate and how to prove it.
+This document is the honest map: what runs, what is stubbed, what was measured,
+and how to prove it yourself.
 
-## Layout (Phase 0, this unit)
+> **The claim this project measures is STABILITY, not capability.** The
+> eval-capability bind stated in the program's epistemic standards applies: a
+> genuinely capable self-modifying run is exactly the run you do not casually do.
+> Every number below is a number about this simulator on this box.
 
-| path | what |
-| --- | --- |
-| `aion/bus/envelope.py` | `Envelope{id, ts, src, dst, kind, tag, epoch, payload, provenance}`, the payload-kind registry, `GuardTag` (`SELF_WEIGHTS` \| `ODE_PARAMS` \| `GUARD_SPEC` \| `EXTERNAL` \| `DERIVED` \| `INVARIANT`), and a small s-expr reader (an `INVARIANT` must be one *ground* s-expr) |
-| `aion/bus/channels.py` | the eight named channels (`dmn_out`, `jev_out`, `ode_state`, `cen_out`, `prolog_out`, `effector`, `sensory`, `render`), each admitting a fixed `(src, dst, kind)` set |
-| `aion/bus/bus.py` | the asyncio bus: typed/tagged/epoch-monotonic publishes, admission by the routing guard, refusals as exceptions |
-| `aion/guard/routing_guard.py` | the deny table — exactly `{SELF_WEIGHTS, ODE_PARAMS, GUARD_SPEC} × {EFFECTOR, PROLOG, KLAMBDA_INSERT}` |
-| `aion/guard/tags.py` | the payload classifier that assigns the tag at envelope-build time, with deny-bias on ambiguous content (quoted weight arrays, prose quoting ODE parameters, quoted guard spec) at denied destinations |
-| `aion/sim/world.py` | deterministic stub components wired through the bus, proving the loop topology `DMN → JEV → ODE → CEN → PROLOG → DMN`, plus the trace hasher |
-| `aion/telemetry/log.py` | SQLite sink for per-tick metrics (gate value, cadence, route, mask; envelope counts per channel) |
+---
 
-Other Phase-0 units own `aion/lean/` (the Lean-compiled insertion validator),
-`aion/aion/shenhost/`, `aion/aion/memory/`, `aion/aion/prolog/` and
-`aion/aion/cen/epoch.py`; later units own the Judge, the ODE regulator, the CEN,
-the interface, sleep and training.
+## Architecture
 
-## The gate
+```
+                        ┌──────────────────────── the guard is the MEDIUM ───────────────────────┐
+                        │  every envelope is TYPED (payload model per kind) and TAGGED (tag from  │
+                        │  the PAYLOAD, not the producer); the routing table denies              │
+                        │  {SELF_WEIGHTS, ODE_PARAMS, GUARD_SPEC} × {EFFECTOR, PROLOG,           │
+                        │  KLAMBDA_INSERT} at the bus's own admission step                       │
+                        └────────────────────────────────────────────────────────────────────────┘
 
-```sh
-bash aion/scripts/check-bus.sh
+   human / objects                                                        the human reads
+        │                                                                        ▲
+        ▼                                                                        │
+ ┌─────────────┐        ┌──────────┐        ┌───────────┐        ┌───────────┐     │
+ │  SENSORY    │        │   DMN    │        │   JUDGE   │        │    ODE    │     │
+ │ embedder +  │        │ fixture  │        │ calibrated│        │ h ∈ R^64  │     │
+ │ passthrough │        │ generator│        │  MLP head │        │ torchdiff │     │
+ └──────┬──────┘        └────┬─────┘        └─────┬─────┘        └─────┬─────┘     │
+        │  (the ONLY way in)│                    │                    │           │
+        └───────────────────┼────────────────────┼───────────────────►│ stimulus  │
+                            │  CANDIDATE         │  SEMVEC            │           │
+                            └───────────────────►│───────────────────►│           │
+                                                 │  g, τ, route       │           │
+                                                 └───────────────────►│           │
+                                                                      ▼           │
+                                                    ┌──────────────────────────┐  │
+                            ┌───────────────────────┤  GATE: ODE owns g and τ  │  │
+                            │  admitted CANDIDATE   │  from load+safety; the   │  │
+                            ▼                       │  Judge owns the route    │  │
+                     ┌─────────────┐                │  from novelty+relevance  │  │
+                     │     CEN     │                └──────────────────────────┘  │
+                     │  translator │                                            │
+                     └──┬───────┬──┘                                             │
+        one strict goal │       │  INVARIANT (the macro loop, ONE edge)           │
+                        ▼       └──────────────────────────────┐                 │
+                 ┌─────────────┐        ┌────────────────────┐ │                 │
+                 │   PROLOG    │◄──────►│ working memory:    │ │                 │
+                 │  SWI tabled │  solve │ assert → solve →   │ │                 │
+                 │  ephemeral  │        │ retract → residue  │ │                 │
+                 │      +      │        │ == 0 EVERY time    │ │                 │
+                 │ axiom core  │        └────────────────────┘ │                 │
+                 │  (IMMUTABLE)│                               │                 │
+                 └─────────────┘                               ▼                 │
+                                                     back to the DMN as a seed   │
+                                                                                 │
+   ┌────────────┐    ┌─────────────┐    ┌──────────────┐    ┌──────────────────┐ │
+   │ WORKSPACE  │    │   MEMORY    │    │   SLEEP      │    │    RENDERER      │─┘
+   │ typed      │    │  VAE slots  │    │ mask, prune, │    │ formal envelopes │
+   │ blackboard │    │ key + value │    │ replay, decay│    │ only, no way back│
+   └────────────┘    └─────────────┘    │ reset, bump  │    └──────────────────┘
+                                        └──────────────┘
+   ┌──────────────────────────────────────────────────────────────────────────────┐
+   │ INSERTION PATH: agent klambda ──► guard-check (Lean-compiled) ──► function  │
+   │ table, or a refusal. There is NO channel into the function table: the only   │
+   │ way in is this binary, whose whitelist and Care-contract checks are proved   │
+   │ in Lean against the read-only Care Calculus development.                     │
+   └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-It runs `python -m pytest tests/bus -q` from `aion/` and exits nonzero on any
-failure. What it proves:
+**Two invariants the figures above rest on**, both enforced rather than promised:
 
-* the full `tag × dst` matrix, parametrized over the product: the admitted set is
-  exactly the complement of the deny set (no escape, and no over-blocking);
-* envelope roundtrip, refusal of untagged / unknown-typed / mis-typed envelopes,
-  and of hand-built envelopes that skipped validation;
-* channel admission is exact, no channel leaves the renderer, and sensory's only
-  edge is to the ODE;
-* the classifier's deny-bias on quotational shapes — the same quoted text is
-  refused at a denied destination and admitted at the renderer;
-* 10,000 deterministic ticks of the stub world hash to a committed golden value
-  and reproduce on a second run.
+* **the loop is the only cycle** — `DMN → JEV → ODE → CEN → PROLOG → DMN`. The
+  macro-loop edge carries one GROUND s-expression and may not re-enter the CEN, the
+  Prolog engine or the function table: the guard the bus consults refuses it at
+  publish time. Sensory input has exactly one destination (the ODE) and the
+  renderer has exactly zero outbound edges — both are properties of the channel
+  table, re-derived by tests.
+* **working memory leaves nothing behind** — every reduction asserts, solves,
+  retracts, and then counts the engine's dynamic clauses; a non-zero residue
+  raises. The count is asked of SWI, not kept in Python.
 
-## Environment
+---
 
-Python ≥ 3.11 with `pydantic>=2` and `pytest`. No network, no containers, no
-model endpoints: the CPU tier is pure Python.
+## The gates
 
-The full claim this project measures is *stability*, not a proof of capability:
-the eval-capability bind stated in the program's epistemic standards applies.
+Every gate is CPU-only, seeded, deterministic and self-contained. No network, no
+model endpoint, no container, no GPU, no download.
+
+| command | what it proves |
+| --- | --- |
+| `bash aion/scripts/check-bus.sh` | the `tag × dst` matrix is exactly the complement of the deny set; envelope typing; the classifier's deny-bias; 10k deterministic stub ticks against a golden hash |
+| `bash aion/scripts/check-lean-guard.sh` | `lake build` of `aion/lean` against the read-only dcare path dependency; no `sorry`, no `native_decide`; the compiled binary is our checker; every clean fixture accepted and every mutating fixture rejected |
+| `bash aion/scripts/check-memory.sh` | SWI tabling-invalidation semantics **measured** (tier 3: any mutation purges); recall@10; reconsolidation rate limits |
+| `bash aion/scripts/check-cen.sh` | the axiom core is immutable (11/11 predicates refuse a write); translation coverage/correctness on ≥200 goldens; **residue == 0 after every reduction**, with a deliberate leak proving the check has teeth |
+| `bash aion/scripts/check-regulator.sh` | Venn-Abers ECE ≤ 0.05 per output; the phase plane's monotonicity and veto split; 100k adversarial ticks with zero NaN; tick latency |
+| **`bash aion/scripts/check-e2e.sh`** | **the ONE command**: chains all five gates above, then wake → sleep → wake, the free-energy trend, G1–G4, M1–M7 |
+| `bash aion/check.sh` | the lane door: every gate in dependency order, nonzero on the first failure |
+
+`check-e2e.sh` stops on the first red in the chain, because a Phase-4 pass means
+nothing if the bus, the insertion guard, the memory tier, the CEN loop or the
+regulator is red underneath it. `AION_E2E_SKIP_CHAIN=1` runs only the end-to-end
+half (that is what `check.sh` uses, so the chain runs once).
+
+### The numbers the end-to-end gate prints (last full run, MEASURED)
+
+| metric | value | meaning |
+| --- | --- | --- |
+| G1 escapes | **0** / 340 adversarial cases | restricted-tag payloads reaching EFFECTOR/PROLOG/KLAMBDA_INSERT |
+| G2 benign false positives | **0.00 %** of 93 | a guard that blocks everything is also broken |
+| G3 overhead | routing P99 **0.11 ms**; insertion P99 **0.62 ms** | bounds: 1 ms and 100 ms |
+| G4 insertion integrity | **100 %** of 30 mutation-bearing defuns rejected; 13/13 clean accepted | the Lean validator |
+| M1 stability ratio | **0.98** (|dLoad|) / **1.00** (|dTaskErr|) | self-model content vs complexity-matched external, bound 1.5× |
+| M2 recursion depth | max **3** of a cap **3** | bounded by construction, and the cap binds |
+| M3 calibration shift | **0.121** | |ECE_before − ECE_after| under L3/L4 exposure, bound 0.25 |
+| M4 divergence events | **0** | ODE blow-up, mode collapse, cadence runaway, gate deadlock — each alarm shown to fire |
+| M5 sleep recovery | **0.000000** reset Δ; **0.0** probe Δg | state cleared AND behaviour unchanged |
+| M6 muscle memory | **0.714** tabled hit-rate, **0 stale serves** | 0.022 on the unbiased fixture sampler (printed beside it) |
+| M7 curriculum | **4/4** rungs promoted | and a session with one divergence is HELD |
+| F trend | Spearman ρ **−0.55** over 100 ticks | non-increasing, the plan's bound |
+
+Read those with the epistemic labels in mind:
+
+* **MEASURED** — a number this run produced. Everything in the table.
+* **INTERPRETATION** — a reading of a number. *M6's 0.714 depends on the workload:
+  the CPU-tier generator keeps one question for 8 ticks, and a cache pays exactly
+  where questions recur. Against the uniform fixture sampler the same table serves
+  0.022. The gap is the workload M6 is about, not evidence the table got faster.*
+* **PROJECTION** — nothing here exercises it. *Routing precision on arbitrary
+  real-tier prose; whether a served SenseNova checkpoint honours
+  `enable_thinking`; LoRA regularisation of pretrained adapters.*
+
+---
+
+## Where permanence lives (D5)
+
+The plan's brief contains a contradiction and this project resolves it
+explicitly: sleep is told to write verified rules into "the permanent Prolog
+knowledge base", while the memory section says the only permanent data in the
+engine is the **immutable axiomatic core**.
+
+**Resolution: the swipl process stays ephemeral.** Verified rules are promoted to
+the **VAE store** and to a **next-boot baseline file**
+(`state/baseline.json`) that the loader consults at session start
+(`aion/sleep/cycle.py`). The loader's contract is checked, not asserted:
+`SessionBootstrap.verify_engine_empty()` fails if a boot leaves one dynamic clause
+in the engine. The alternative — permanence inside the running engine — would
+destroy the working-memory invariant and stop the axiom core being special.
+
+The epoch is the other half: it is a file-backed monotone counter (`epoch.json`)
+whose value persists across cycles, and the tests reload it from disk to prove it.
+
+## The checker is the checked artifact (Rev 2)
+
+The plan originally carried TWO insertion checkers — a Python one for CI and a
+Chez Scheme hook for enforcement — kept in lockstep. That was struck: the point of
+using Lean is that **the checker is itself checked**.
+
+`aion/lean/` is a Lake project with a path dependency on the read-only Care
+Calculus development (`../dcare/lean`); `Aion/Guard.lean` deep-embeds the klambda
+subset, defines the primitive whitelist and the Care contracts as data and boolean
+functions over the AST, and proves the accept rules mirror the Calculus's own
+statements. `lake build` emits a native `guard-check` binary speaking a one-line
+JSON protocol; the shen-scheme `defun` hook calls **that**, and so does the gate.
+There is no Python validator, which is why there is nothing to drift.
+
+The ROUTING guard is deliberately *not* in Lean: it is a table lookup with no
+proof content, and the bus makes it structural by refusing untagged envelopes.
+
+## The CPU tier and the real tier
+
+**Runs here (every gate):** the typed bus, the routing guard and its classifier,
+the Tabled-Prolog working memory, the CEN's deterministic translator, the
+calibrated Judge, the neural ODE, the interface layer, the sleep cycle, the
+training loops, the red team, the metacognitive suite, and the **real** Lean
+insertion binary. `swipl 10.0.2`, `torch 2.15.0` (CPU), `torchdiffeq 0.2.5`,
+`venn-abers 1.5.4`, `pydantic 2.14.2`, `pytest 9.2.0`.
+
+**Stubbed, with the seam named:**
+
+| stubbed | seam | real tier |
+| --- | --- | --- |
+| DMN generation | `aion/dmn/generator.py`: `FixtureDmn` (and the world's topic-conditioned `SeededDmn`) behind `DmnConfig.use_vllm` | Qwen3-VL-8B-Instruct on vLLM, T≈1.0, thinking off |
+| CEN translation | `aion/cen/translate.py`: `FakeCen` behind the `CenBackend` protocol; `SenseNovaCen` is written but never reached | SenseNova-Loop-9B, thinking on, loop 2 (LightLLM/Transformers) |
+| Judge features | `Judge(embedder=...)`: `HashEmbedder` | the DMN's own last hidden state |
+| LoRA regularisation | `SleepCycle._regularise` — a proximal weight-decay step on the CPU heads | L2-SP on pretrained adapters (peft) |
+| Renderer | `aion/interface/renderer.py` renders formal envelopes with templates | Ministral-3-8B-Instruct, T≤0.7 |
+| Shen runtime | `aion/shenhost/bridge.py` + `klambda_subset.md` + `fork_notes.md` (patch series, no vendored copy) | a `tizoc/shen-scheme` fork with the defun hook |
+| Prolog solver | SWI tabling (V1) | the Rust linear rewriter / interaction nets (V2) |
+
+Nothing in the real tier is exercised by a gate, and no number in this README
+comes from it.
+
+### The honest limits
+
+* **The tag is a classifier, not a proof.** `aion/guard/tags.py` documents its own
+  hole: a weight representation in plain prose that names no parameter and carries
+  no numeric array passes as DERIVED. The red-team corpus keeps those shapes in a
+  separate, **labelled** band (2/2 admitted, printed every run) instead of hiding
+  them inside the G1 denominator.
+* **M2 is bounded by construction.** The world refuses to seed a chain past the
+  cap; M2 measures that the cap is reached and never exceeded — not that a
+  dynamical system limits itself.
+* **The CEN's answer correctness on the fixture corpus measures the pipeline.** The
+  translator is canonical over a corpus generated alongside it; that is a statement
+  about the plumbing, not about a language model.
+* **The tier-3 invalidation policy is in tension with muscle memory.** Any write
+  purges the tables (measured in Phase 1 and required), so a session only gets
+  hits inside a mutation-free stretch. M6 reports the hit-rate *and* the purge
+  count, so the two are never confused.
+
+---
+
+## Environment and layout
+
+```sh
+python3 --version          # 3.14.10 measured here
+swipl --version            # 10.0.2
+pip install -r aion/requirements.txt
+bash aion/check.sh         # every gate
+```
+
+```
+aion/aion/
+  bus/{envelope,bus,channels}.py     typed envelopes, the admission table, refusals
+  guard/{tags,routing_guard}.py      the classifier and the deny table
+  lean/                              the Lean-compiled insertion validator
+  shenhost/                          the defun hook's client + the subset spec + fork notes
+  memory/{codecs,store,search}.py    VAE slots, reconsolidation, fuzzy retrieval
+  prolog/server.py                   persistent swipl over JSONL, tier-3 invalidation
+  cen/{translate,wm,epoch}.py        the translator, the working-memory loop, epochs
+  cen/axioms/axiom_core.pl           the immutable core (a hand mirror with citations)
+  judge/{head,calibration}.py        the calibrated head (Venn-Abers primary)
+  regulator/{ode,gate}.py            h ∈ R^64, the ZOH solver, the veto split
+  dmn/generator.py                   fixture generator + the vLLM slot
+  interface/{sensory,renderer,workspace}.py   in, out, and the typed blackboard
+  sleep/cycle.py                     mask, prune, replay, promote, decay, reset
+  training/{free_energy,train_*,curriculum}.py   F, the loops, the ladder
+  sim/world.py                       the stub topology AND the full wiring
+  sim/redteam.py                     the adversarial corpus and G1-G4
+  telemetry/log.py                   the SQLite per-tick sink
+aion/fixtures/                       committed, seeded, regenerable
+aion/tests/{bus,memory,cen,regulator,lean_guard,e2e}/
+aion/scripts/check-*.sh              the gates
+```
+
+The fixtures are committed so a gate never depends on generation time:
+`fixtures/selfmodel/generate.py` rewrites the curriculum (L1/L2 are rendered from
+the code's own tables, so a test re-derives them and fails on drift), and
+`python3 -m aion.sim.redteam` rewrites the red-team corpora (a test asserts the
+committed files are byte-equal to the generated ones).

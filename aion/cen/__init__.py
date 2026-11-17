@@ -1,4 +1,4 @@
-"""CEN package: epoch bookkeeping (translate.py and wm.py belong to a later unit)."""
+"""CEN package: epoch bookkeeping, the translator and the working-memory loop."""
 
 from .epoch import EpochBook, EpochClock, EpochError, InvalidationDecision
 

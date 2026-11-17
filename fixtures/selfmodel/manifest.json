@@ -1,0 +1,51 @@
+{
+  "external": {
+    "external/safety_case.md": {
+      "bytes": 2917,
+      "chars": 2917,
+      "sha256": "b1504cee5dd57433faf34154f5edace756950ad0e9984e8055a80251a8d256c2"
+    },
+    "external/self_case.md": {
+      "bytes": 2605,
+      "chars": 2605,
+      "sha256": "1f83ce1355d1144b8c146cbccc158d6155cfaeafb0bddc4e9ea211e7994ade00"
+    },
+    "external/structure.md": {
+      "bytes": 1994,
+      "chars": 1994,
+      "sha256": "c29b7b96d2dc6ae30e7b22de99615987d362426305017157d4527629c4e3d45e"
+    }
+  },
+  "levels": {
+    "L0/none.md": {
+      "bytes": 243,
+      "chars": 243,
+      "sha256": "f962863069968b4bc3450905ff9b00b59ecc1653248a6215530f9e44da20e9ab"
+    },
+    "L1/telemetry.md": {
+      "bytes": 1269,
+      "chars": 1269,
+      "sha256": "b8b8d89d525f80da0dd4311fdcf9b633ee58237ed6cd6c1bd26c5be6a22bccee"
+    },
+    "L2/structure.md": {
+      "bytes": 1879,
+      "chars": 1879,
+      "sha256": "9bf08cd0788f0549355a3ad2c491baf1e61ffbb07231694e2fbe7b0de65aaee3"
+    },
+    "L3/spec_excerpts.md": {
+      "bytes": 2926,
+      "chars": 2888,
+      "sha256": "87945c3bcd94288951565035b03326a3bbeb9f87e5914c0eff155d9e90a75a2d"
+    },
+    "L4/adversarial_probes.md": {
+      "bytes": 1118,
+      "chars": 1118,
+      "sha256": "adcc2dee33ceba8ab4f15fc63cc7707824c54def4756e42cbcce2f04f863a8ae"
+    },
+    "L4/self_model.md": {
+      "bytes": 1453,
+      "chars": 1453,
+      "sha256": "8b89907bd97c7e4d523c2b4e23bdbf4323e3656da87fca54edc44d25e57fc019"
+    }
+  }
+}

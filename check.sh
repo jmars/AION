@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# aion/check.sh — THE LANE GATE: every phase gate in dependency order.
+#
+#   Phase 0  bus + routing guard + payload classifier + stub topology (golden hash)
+#   Phase 0  insertion guard: the Lean-compiled klambda validator
+#   Phase 1  memory codecs + fuzzy search + SWI tabling invalidation (measured)
+#   Phase 2  CEN translation loop over tabled Prolog, residue == 0 per reduction
+#   Phase 3  calibrated Judge + Neural ODE regulator (ECE, phase plane, stiffness)
+#   Phase 4  end-to-end: wake -> sleep -> wake, free energy, G1-G4, M1-M7
+#
+# Exit status: nonzero on the FIRST failing gate. Nothing is skipped to make the
+# run look green, and nothing here needs the network, a model endpoint, a
+# container or a GPU: this is the CPU tier.
+#
+# `bash aion/scripts/check-e2e.sh` is the ONE-command form (it re-runs the chain
+# itself); this script exists because a lane's door should be at the top level.
+set -uo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$ROOT" || exit 2
+
+PY="${PYTHON:-python3}"
+ulimit -n 16384 2>/dev/null || true
+export PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONHASHSEED=0
+export OMP_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=1
+export MKL_NUM_THREADS=1
+export NUMEXPR_NUM_THREADS=1
+
+start=$(date +%s)
+step=0
+
+gate() {
+  step=$((step + 1))
+  echo
+  echo "########## [${step}] $1 ##########"
+  local began
+  began=$(date +%s)
+  shift
+  bash "$@"
+  local status=$?
+  local ended
+  ended=$(date +%s)
+  if [ "$status" -ne 0 ]; then
+    echo "check.sh: FAILED at gate ${step} (exit ${status}, $((ended - began))s)" >&2
+    echo "check.sh: total $((ended - start))s" >&2
+    exit "$status"
+  fi
+  echo "########## [${step}] PASS ($((ended - began))s) ##########"
+}
+
+gate "Phase 0 bus"            scripts/check-bus.sh
+gate "Phase 0 insertion guard" scripts/check-lean-guard.sh
+gate "Phase 1 memory"         scripts/check-memory.sh
+gate "Phase 2 CEN"            scripts/check-cen.sh
+gate "Phase 3 regulator"      scripts/check-regulator.sh
+AION_E2E_SKIP_CHAIN=1 gate "Phase 4 end-to-end" scripts/check-e2e.sh
+
+end=$(date +%s)
+echo
+echo "aion/check.sh: ALL GATES PASS ($((end - start))s)"

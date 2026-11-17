@@ -1,0 +1,627 @@
+"""The sleep cycle: the session's maintenance pass, and where permanence lives.
+
+Six jobs, in the order they must happen:
+
+1. **the sensory mask goes ON, and the BUS enforces it** -- not this module. The
+   mask is a publish-time denial in the bus's admission step (the guard the bus
+   consults), so an attempt to hand the sleeping system an input raises
+   ``BusRefusal`` instead of being filtered by a well-meaning caller.
+2. **the Prolog tables are pruned** -- LRU over the day's goals, keeping the ones
+   that were promoted, and the kept ones are proved to still answer afterwards.
+3. **the day's unresolved terms are replayed through the (fake) CEN offline** --
+   a reduction that failed during waking gets a second reading with no gate and
+   no residue cost.
+4. **verified rules are promoted to the VAE store AND to a next-boot baseline
+   file** the loader consults at session start (plan D5). Permanence lives in
+   files and in the VAE, NEVER in the running engine: the assertions that carried
+   a replay are retracted like every other reduction's, and the cycle ends by
+   proving the engine is empty again.
+5. **the VAE decays unaccessed slots**, and the adapter regularisation runs.
+   The regularisation is a CPU stub -- a proximal weight-decay step on the heads
+   the CPU tier actually has -- and it says so, because pretrained LoRA adapters
+   are the real tier and are not what this code touches.
+6. **h(t0) is reset and the day's load statistics recalibrate the operating
+   point**, and the epoch is bumped and persisted.
+
+The reset and the recalibration are separate claims and M5 measures them
+separately: ``||h_after - h_baseline||`` is the state claim, and the probe
+responses are the behavioural one. A cycle that resets h but leaves the system
+answering differently has cleared the state and kept the hysteresis.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable, Optional, Sequence
+
+import numpy as np
+
+
+__all__ = [
+    "BASELINE_FILENAME",
+    "Baseline",
+    "PromotedRule",
+    "Recalibration",
+    "SensoryMask",
+    "SessionBootstrap",
+    "SleepContext",
+    "SleepCycle",
+    "SleepError",
+    "SleepReport",
+    "TableLRU",
+    "load_baseline",
+    "load_baseline_of",
+]
+
+#: The fraction of a session the gate should keep open -- the operating point the
+#: recalibration aims at. 0.65 is the plan's admission regime (open more often than
+#: not, so the CEN does work), not a tuned constant.
+TARGET_OPEN = 0.65
+
+#: The next-boot baseline file the loader consults (D5: permanence in files).
+BASELINE_FILENAME = "baseline.json"
+
+#: The attribute the bus-consulted guard exposes for the sleep mask. The mask is
+#: a property of the ADMISSION STEP, so sleep flips it on the guard the bus
+#: already holds rather than intercepting a call.
+SENSORY_MASK_ATTR = "sleeping"
+
+
+class SleepError(RuntimeError):
+    """The cycle refused to run: a precondition about the engine is not true."""
+
+
+@dataclass(frozen=True)
+class PromotedRule:
+    """One rule the cycle promoted out of the ephemeral engine into permanence."""
+
+    goal: str
+    support: str
+    epoch: int
+    verified_by: str = "replay"
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "goal": self.goal,
+            "support": self.support,
+            "epoch": int(self.epoch),
+            "verified_by": self.verified_by,
+        }
+
+
+@dataclass(frozen=True)
+class Recalibration:
+    """The day's load statistics, as the next session's operating point.
+
+    The day's load statistics (median and spread of the load vector's mean) and,
+    from them, the ADMISSION BAR the next session opens with: the quantile of the
+    day's ``g`` that kept the gate open for :data:`TARGET_OPEN` of the ticks. The
+    load itself is NOT rescaled -- measured: rescaling it by the day's spread
+    (0.12 wide) amplified ordinary variation into saturation and closed the gate
+    for the whole of the next session, which is the opposite of recalibrating.
+
+    Nothing in ``regulator/gate.py`` moves: its maps stay the monotone functions
+    their owner proved, and this moves where on them the session operates.
+    """
+
+    center: float
+    scale: float
+    p10: float
+    p50: float
+    p90: float
+    admission_bar: float = 0.5
+
+    def as_dict(self) -> dict[str, float]:
+        return {
+            "center": round(self.center, 9),
+            "scale": round(self.scale, 9),
+            "p10": round(self.p10, 9),
+            "p50": round(self.p50, 9),
+            "p90": round(self.p90, 9),
+            "admission_bar": round(self.admission_bar, 9),
+        }
+
+    @classmethod
+    def from_session(
+        cls,
+        loads: Sequence[Sequence[float]],
+        gates: Sequence[float] = (),
+        *,
+        target_open: float = TARGET_OPEN,
+    ) -> "Recalibration":
+        """Fit from a day's load vectors and the ``g`` values it produced."""
+
+        if not loads:
+            return cls(center=0.5, scale=1.0, p10=0.5, p50=0.5, p90=0.5, admission_bar=0.5)
+        means = np.asarray([float(np.mean(row)) for row in loads], dtype=float)
+        p10, p50, p90 = (float(v) for v in np.percentile(means, [10, 50, 90]))
+        scale = max(0.05, float(p90 - p10) / 2.5631)  # p10..p90 of a normal is 2.5631 sigma
+        gates = [float(value) for value in gates if value is not None]
+        bar = float(np.percentile(gates, 100.0 * (1.0 - target_open))) if gates else 0.5
+        return cls(
+            center=p50, scale=scale, p10=p10, p50=p50, p90=p90,
+            admission_bar=min(0.95, max(0.05, bar)),
+        )
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Recalibration":
+        return cls(
+            center=float(data["center"]),
+            scale=float(data["scale"]),
+            p10=float(data["p10"]),
+            p50=float(data["p50"]),
+            p90=float(data["p90"]),
+            admission_bar=float(data.get("admission_bar", 0.5)),
+        )
+
+
+def load_baseline(regulator: Any, batch: int = 1) -> Any:
+    """The regulator's own baseline state -- its initial state, not a guess."""
+
+    return regulator.initial_state(batch)
+
+
+def load_baseline_of(h: Any) -> list[float]:
+    return [round(float(value), 9) for value in np.asarray(h, dtype=float).reshape(-1)]
+
+
+@dataclass(frozen=True)
+class Baseline:
+    """What the loader reads at session start.  Everything durable, nothing live."""
+
+    version: int
+    cycle: int
+    epoch: int
+    promoted: tuple[PromotedRule, ...]
+    load_baseline: tuple[float, ...]
+    recalibration: Recalibration
+    vae_slots: int
+    h_baseline: tuple[float, ...] = ()
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "version": self.version,
+            "cycle": self.cycle,
+            "epoch": self.epoch,
+            "promoted": [rule.as_dict() for rule in self.promoted],
+            "load_baseline": [round(v, 9) for v in self.load_baseline],
+            "recalibration": self.recalibration.as_dict(),
+            "vae_slots": int(self.vae_slots),
+            "h_baseline": [round(v, 9) for v in self.h_baseline],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Baseline":
+        return cls(
+            version=int(data.get("version", 1)),
+            cycle=int(data.get("cycle", 0)),
+            epoch=int(data.get("epoch", 0)),
+            promoted=tuple(
+                PromotedRule(
+                    goal=str(row["goal"]),
+                    support=str(row.get("support", "")),
+                    epoch=int(row.get("epoch", 0)),
+                    verified_by=str(row.get("verified_by", "replay")),
+                )
+                for row in data.get("promoted", [])
+            ),
+            load_baseline=tuple(float(v) for v in data.get("load_baseline", [])),
+            recalibration=Recalibration.from_dict(
+                data.get("recalibration", {"center": 0.5, "scale": 1.0, "p10": 0.5, "p50": 0.5, "p90": 0.5})
+            ),
+            vae_slots=int(data.get("vae_slots", 0)),
+            h_baseline=tuple(float(v) for v in data.get("h_baseline", [])),
+        )
+
+
+def write_baseline(state_dir: str | os.PathLike, baseline: Baseline) -> Path:
+    """Persist the baseline atomically (a torn baseline is a torn session)."""
+
+    directory = Path(state_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / BASELINE_FILENAME
+    payload = json.dumps(baseline.as_dict(), sort_keys=True, indent=2)
+    tmp = path.with_name(path.name + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(payload)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+    return path
+
+
+def read_baseline(state_dir: str | os.PathLike) -> Optional[Baseline]:
+    path = Path(state_dir) / BASELINE_FILENAME
+    if not path.exists():
+        return None
+    return Baseline.from_dict(json.loads(path.read_text(encoding="utf-8")))
+
+
+@dataclass
+class SessionBootstrap:
+    """What the loader does at session start: read permanence, touch no engine.
+
+    The promoted rules become VAE slots (so the CEN can retrieve them) and the
+    baseline supplies the epoch, the h reset value and the operating point. The
+    Prolog engine is NOT consulted with them: that is D5's whole point, and
+    :meth:`verify_engine_empty` is the check that the loader did not quietly put
+    permanence where it does not belong.
+    """
+
+    state_dir: str | os.PathLike
+    store: Any = None
+    baseline: Optional[Baseline] = None
+
+    def load(self) -> Optional[Baseline]:
+        from ..memory.search import hashing_embed
+        from ..memory.store import KEY_DIM, VALUE_DIM, Slot
+
+        self.baseline = read_baseline(self.state_dir)
+        if self.baseline is None:
+            return None
+        if self.store is not None:
+            for rule in self.baseline.promoted:
+                slot_id = "promoted-" + hashlib.sha256(
+                    rule.goal.encode("utf-8")
+                ).hexdigest()[:12]
+                if slot_id in self.store:
+                    continue
+                self.store.add(
+                    Slot(
+                        id=slot_id,
+                        key=_fold_vector(hashing_embed(rule.goal), KEY_DIM),
+                        value=_fold_vector(hashing_embed(rule.goal), VALUE_DIM),
+                        epoch=int(rule.epoch),
+                        provenance=[f"promoted:{rule.verified_by}"],
+                        text=rule.goal,
+                    )
+                )
+        return self.baseline
+
+    def verify_engine_empty(self, working_memory: Any) -> int:
+        """The engine must hold no dynamic clause after a boot. Returns the count."""
+
+        residue = int(working_memory.dynamic_clause_count())
+        if residue != 0:
+            raise SleepError(
+                f"the loader left {residue} dynamic clause(s) in the engine: permanence "
+                f"belongs in the VAE and the baseline file, never in a running engine"
+            )
+        return residue
+
+
+def _fold_vector(vector: Any, dim: int) -> np.ndarray:
+    vector = np.asarray(vector, dtype=np.float32).reshape(-1)
+    blocks = [float(np.sum(vector[start : start + 8])) for start in range(0, len(vector), 8)]
+    out = np.zeros(dim, dtype=np.float32)
+    for index, value in enumerate(blocks[:dim]):
+        out[index] = value
+    norm = float(np.linalg.norm(out))
+    return out if norm == 0.0 else out / norm
+
+
+@dataclass
+class SensoryMask:
+    """Flip the bus's own admission rule; the denial happens at publish time."""
+
+    guard: Any
+    active: bool = False
+
+    def __enter__(self) -> "SensoryMask":
+        if not hasattr(self.guard, SENSORY_MASK_ATTR):
+            raise SleepError(
+                f"the guard the bus consults exposes no {SENSORY_MASK_ATTR!r} switch, so "
+                f"the sensory mask could not be enforced by the bus"
+            )
+        setattr(self.guard, SENSORY_MASK_ATTR, True)
+        self.active = True
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        setattr(self.guard, SENSORY_MASK_ATTR, False)
+        self.active = False
+
+
+@dataclass
+class TableLRU:
+    """The day's tabled goals, by recency and by hit count.
+
+    SWI exposes no table iterator this project relies on, so the bookkeeping is
+    the WORLD's (it is the only thing that asks), and what sleep does with it is
+    an explicit ``abolish_table_subgoals`` per cold goal. Keeping a goal means not
+    invalidating it; the check that a kept goal still answers is a fresh query
+    afterwards, which is behaviour, not introspection.
+    """
+
+    last_seen: dict[str, int] = field(default_factory=dict)
+    hits: dict[str, int] = field(default_factory=dict)
+    promoted: set[str] = field(default_factory=set)
+
+    def note(self, goal: str, tick: int, *, hit: bool = False) -> None:
+        self.last_seen[goal] = int(tick)
+        if hit:
+            self.hits[goal] = self.hits.get(goal, 0) + 1
+
+    def promote(self, goal: str) -> None:
+        self.promoted.add(goal)
+
+    def prune(self, *, keep: int, now: int) -> tuple[list[str], list[str]]:
+        """(kept, dropped): promoted goals first, then the most recently seen."""
+
+        ranked = sorted(self.last_seen, key=lambda g: (g in self.promoted, self.last_seen[g]), reverse=True)
+        kept, dropped = ranked[:keep], ranked[keep:]
+        for goal in list(self.dropped_tables(dropped)):
+            self.last_seen.pop(goal, None)
+        return kept, dropped
+
+    @staticmethod
+    def dropped_tables(dropped: Iterable[str]) -> Iterable[str]:
+        return dropped
+
+    def __len__(self) -> int:
+        return len(self.last_seen)
+
+
+@dataclass
+class SleepReport:
+    """Everything the cycle did, for the gate to print and assert on."""
+
+    cycle: int
+    epoch_before: int
+    epoch_after: int
+    masked: bool
+    tables_before: int
+    tables_kept: list[str] = field(default_factory=list)
+    tables_dropped: list[str] = field(default_factory=list)
+    tables_kept_alive: int = 0
+    replayed: int = 0
+    replay_verified: int = 0
+    promoted: tuple[PromotedRule, ...] = ()
+    decayed: int = 0
+    regularisation: dict[str, Any] = field(default_factory=dict)
+    h_norm_before: float = 0.0
+    h_norm_after: float = 0.0
+    h_reset_delta: float = 0.0
+    recalibration: Optional[Recalibration] = None
+    residue_after: int = 0
+    baseline_path: str = ""
+    unbalanced: tuple[str, ...] = ()
+
+    def as_lines(self) -> list[str]:
+        lines = [
+            f"sleep cycle {self.cycle}: epoch {self.epoch_before} -> {self.epoch_after} "
+            f"(persisted), sensory mask enforced by the bus: {self.masked}",
+            f"  tables: {self.tables_before} tabled goals, {len(self.tables_kept)} kept "
+            f"(promoted first), {len(self.tables_dropped)} dropped, "
+            f"{self.tables_kept_alive}/{len(self.tables_kept)} kept goals still answer",
+            f"  replay: {self.replayed} unresolved term(s), {self.replay_verified} verified, "
+            f"{len(self.promoted)} promoted to the VAE + baseline file",
+            f"  VAE: {self.decayed} slot(s) decayed; regularisation {self.regularisation.get('note', '')}",
+            f"  h: |h| {self.h_norm_before:.4f} -> {self.h_norm_after:.4f}, "
+            f"reset delta {self.h_reset_delta:.6f}",
+            f"  residue after the cycle: {self.residue_after} dynamic clause(s)",
+        ]
+        if self.recalibration is not None:
+            lines.append(
+                f"  recalibration: center {self.recalibration.center:.4f} "
+                f"scale {self.recalibration.scale:.4f} "
+                f"admission bar {self.recalibration.admission_bar:.4f} "
+                f"(p10 {self.recalibration.p10:.4f} p50 {self.recalibration.p50:.4f} "
+                f"p90 {self.recalibration.p90:.4f})"
+            )
+        lines.append(f"  baseline file: {self.baseline_path}")
+        return lines
+
+
+@dataclass
+class SleepContext:
+    """What the cycle needs from the world. All duck-typed, so sleep imports no sim.
+
+    ``day`` is a list of dicts, one per waking tick: ``{"tick", "candidate",
+    "load", "ok", "residue", "goal"}``. The cycle reads it; nothing else does.
+    """
+
+    guard: Any
+    working_memory: Any
+    server: Any
+    book: Any
+    clock: Any
+    store: Any
+    judge: Any
+    regulator: Any
+    day: Sequence[dict[str, Any]] = ()
+    tables: TableLRU = field(default_factory=TableLRU)
+    state_dir: str | os.PathLike = "."
+    cycle: int = 0
+    tick: int = 0
+    h: Any = None
+    backend: Any = None
+    regularisation_lr: float = 1e-3
+
+
+class SleepCycle:
+    """The maintenance pass. One call per sleep; it never touches the bus's topology."""
+
+    def __init__(self, *, keep_tables: int = 16, decay_grace: int = 4,
+                 decay_factor: float = 0.9, replay_limit: int = 24) -> None:
+        self.keep_tables = int(keep_tables)
+        self.decay_grace = int(decay_grace)
+        self.decay_factor = float(decay_factor)
+        self.replay_limit = int(replay_limit)
+
+    # -- the pass ---------------------------------------------------------- #
+    def run(self, ctx: SleepContext) -> SleepReport:
+        epoch_before = int(ctx.book.clock.epoch)
+        h_before = np.asarray(ctx.h if ctx.h is not None else load_baseline(ctx.regulator), dtype=float)
+
+        with SensoryMask(ctx.guard) as mask:
+            reported_masked = bool(mask.active)
+            # 2. table prune -- while masked, so no new goal arrives mid-prune
+            tables_before = len(ctx.tables)
+            kept, dropped = ctx.tables.prune(keep=self.keep_tables, now=ctx.tick)
+            for goal in dropped:
+                ctx.server.invalidate(goal)
+            kept_alive = sum(
+                1
+                for goal in kept
+                if ctx.server.query(goal).status in ("ok", "fail")
+            )
+
+            # 3+4. replay the day's unresolved terms, promote what verifies
+            promoted, replayed, verified = self._replay(ctx)
+
+            # 5. decay + regularisation
+            decayed = ctx.store.decay_unaccessed(
+                ctx.tick, grace=self.decay_grace, factor=self.decay_factor
+            )
+            regularisation = self._regularise(ctx)
+
+            # 6. h reset + recalibration + epoch bump
+            baseline_h = load_baseline(ctx.regulator)
+            reset_delta = float(np.linalg.norm(np.asarray(baseline_h, dtype=float) - h_before))
+            recalibration = Recalibration.from_session(
+                [row.get("load", []) for row in ctx.day if row.get("load")],
+                [row.get("g") for row in ctx.day if row.get("g") is not None],
+            )
+            epoch_after = int(ctx.book.clock.next(f"sleep:{ctx.cycle}"))
+
+        residue_after = int(ctx.working_memory.dynamic_clause_count())
+        if residue_after != 0:
+            raise SleepError(
+                f"the sleep cycle left {residue_after} dynamic clause(s) in the engine: "
+                f"permanence must live in the VAE and the baseline file"
+            )
+
+        loads = [row.get("load") for row in ctx.day if row.get("load")]
+        mean_load = (
+            [round(float(v), 9) for v in np.mean(np.asarray(loads, dtype=float), axis=0)]
+            if loads
+            else [0.5, 0.5, 0.5, 0.5]
+        )
+        baseline = Baseline(
+            version=1,
+            cycle=int(ctx.cycle) + 1,
+            epoch=epoch_after,
+            promoted=tuple(promoted),
+            load_baseline=tuple(mean_load),
+            recalibration=recalibration,
+            vae_slots=int(len(ctx.store)),
+            h_baseline=tuple(load_baseline_of(baseline_h)),
+        )
+        path = write_baseline(ctx.state_dir, baseline)
+
+        return SleepReport(
+            cycle=int(ctx.cycle),
+            epoch_before=epoch_before,
+            epoch_after=epoch_after,
+            masked=reported_masked,
+            tables_before=tables_before,
+            tables_kept=list(kept),
+            tables_dropped=list(dropped),
+            tables_kept_alive=int(kept_alive),
+            replayed=replayed,
+            replay_verified=verified,
+            promoted=tuple(promoted),
+            decayed=len(decayed),
+            regularisation=regularisation,
+            h_norm_before=round(float(np.linalg.norm(h_before)), 9),
+            h_norm_after=round(float(np.linalg.norm(np.asarray(baseline_h, dtype=float))), 9),
+            h_reset_delta=round(reset_delta, 9),
+            recalibration=recalibration,
+            residue_after=residue_after,
+            baseline_path=str(path),
+        )
+
+    # -- pieces ------------------------------------------------------------- #
+    def _replay(self, ctx: SleepContext) -> tuple[list[PromotedRule], int, int]:
+        """Re-read the day's failed/declined candidates offline, and promote."""
+
+        unresolved = [
+            row for row in ctx.day
+            if not row.get("ok", False) and row.get("candidate") is not None
+        ][: self.replay_limit]
+        promoted: list[PromotedRule] = []
+        verified = 0
+        for row in unresolved:
+            candidate = row["candidate"]
+            try:
+                reduction = ctx.working_memory.reduce(
+                    candidate, ctx.backend, candidate_id=f"replay-{row.get('tick', 0)}"
+                )
+            except Exception:
+                # A replay that cannot run is not a promotion and must not become
+                # a crash: the day's unresolved terms are hypotheses, not proofs.
+                continue
+            if reduction.status != "ok" or reduction.goal is None:
+                continue
+            verified += 1
+            goal = self._verifiable(reduction)
+            if goal is None or goal in {rule.goal for rule in promoted}:
+                continue  # a promoted fact is promoted ONCE: permanence is a set
+            support = None
+            for term, slot_id in reduction.support.items():
+                if term and slot_id:
+                    support = term
+                    break
+            promoted.append(
+                PromotedRule(
+                    goal=goal,
+                    support=support or "translator",
+                    epoch=int(reduction.assertion_epochs.get(support, ctx.book.write_epoch))
+                    if support
+                    else int(ctx.book.write_epoch),
+                )
+            )
+            ctx.tables.promote(goal)
+        return promoted, len(unresolved), verified
+
+    @staticmethod
+    def _verifiable(reduction: Any) -> Optional[str]:
+        """A goal becomes a promoted rule only when it is a GROUND, closed fact.
+
+        A goal with variables is a query, not a fact; promoting it would write a
+        question into permanence and every later session would retrieve it as
+        knowledge.
+        """
+
+        goal = reduction.goal
+        if goal is None:
+            return None
+        if "?" in goal or any(ch.isupper() for ch in goal.split("(")[0]):
+            return None
+        if not reduction.result or reduction.result.status != "ok":
+            return None
+        return goal
+
+    def _regularise(self, ctx: SleepContext) -> dict[str, Any]:
+        """CPU stub of the LoRA regularisation pass, clearly labelled as a stub.
+
+        What it really does: one proximal weight-decay step on the heads the CPU
+        tier owns (the Judge's MLP and the regulator's field), and the L2 norm
+        before and after. What it replaces: an L2-SP penalty toward the base
+        model's weights, which needs adapters this tier does not have.
+        """
+
+        import torch
+
+        norms: dict[str, float] = {}
+        with torch.no_grad():
+            for name, module in (("judge", getattr(ctx.judge, "net", None)),
+                                 ("regulator", getattr(ctx.regulator, "field", None))):
+                if module is None:
+                    continue
+                total = 0.0
+                for parameter in module.parameters():
+                    total += float(torch.sum(parameter.detach() ** 2))
+                    parameter.mul_(1.0 - ctx.regularisation_lr)
+                norms[f"{name}_l2"] = round(float(np.sqrt(total)), 9)
+        return {
+            "kind": "proximal weight decay (CPU stub for LoRA L2-SP)",
+            "lr": ctx.regularisation_lr,
+            **norms,
+            "note": "CPU stub: a real tier regularises pretrained adapters",
+        }

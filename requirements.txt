@@ -1,1 +1,16 @@
-pydantic>=2.0
+# Aion — CPU-tier dependencies (the exact versions this workspace was measured on).
+#
+# Nothing here is optional and nothing here needs a GPU, a network call or a model
+# download: the CPU tier runs the fixture DMN, the deterministic CEN and the real
+# Lean-compiled insertion guard. The REAL tier adds vLLM + the model endpoints
+# (documented in README.md's real-tier section) and is never exercised by a gate.
+pydantic==2.14.2      # the typed envelope schema (bus/envelope.py)
+torch==2.15.0         # the Judge's head, the neural ODE, the VAE codecs
+torchdiffeq==0.2.5    # odeint / odeint_adjoint for regulator/ode.py
+venn-abers==1.5.4     # the calibrated Judge's intervals (judge/calibration.py)
+numpy==2.5.5          # arrays, ECE, spearman-by-hand in training/free_energy.py
+pytest==9.2.0         # the gates' unit suites
+
+# Not a Python dependency, but the CPU tier requires both on PATH:
+#   swipl 10.0.2        the tabled Prolog working memory (aion/prolog/server.py)
+#   lean 4.35.0 + lake  the insertion guard's build (aion/lean/, elan toolchain pin)
