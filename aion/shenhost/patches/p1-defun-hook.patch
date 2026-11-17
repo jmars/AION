@@ -1,0 +1,625 @@
+# Patch 1 — the defun hook: an agent definition is validated before it installs
+#
+# Applied with `patch -p1` in a checkout of tizoc/shen-scheme @ c9ed732c3751f1c2232d78c85bc6a206bfe17442
+# (aion/scripts/check-shen.sh does this; fork_notes.md is the contract).
+#
+# HOOK SITE: kl:eval-kl (src/primitives.scm) is the ONLY runtime write path into the
+# function table, so the hook goes there: in the agent namespace a defun is handed to
+# src/aion-guard.scm, which serializes it to the Json grammar of
+# aion/aion/shenhost/klambda_subset.md and calls the Lean-compiled guard-check binary.
+# A refusal raises, so nothing installs; a dead or missing validator is a refusal too
+# (fail closed, never unvalidated).
+# IN THE AGENT NAMESPACE A DEFUN IS THE ONLY FORM THAT MAY ARRIVE, and anything else is
+# REFUSED at that seam: the non-defun path below `eval`s the form in the HOST interaction
+# environment, which is exactly the hole review 191 measured (`(set *pwn* 42)` mutated a
+# host global with the namespace parameter on, and `(open "/etc/hostname" in)` opened a
+# real port). Asking the validator about a form it was never meant to see is not the fix;
+# refusing before the host environment is reached is.
+# src/aion-json.scm is the reader/writer the unit lines and the bridge replies share.
+
+--- a/src/primitives.scm
++++ b/src/primitives.scm
+@@ -129,20 +129,52 @@
+                   (cadr expr))))
+     (string->symbol (adjust-name (symbol->string name)))))
+ 
++;;; --- Aion fork: the agent namespace's seam (patches 1 and 2) --------------
++;;; `kl:eval-kl` is the ONLY runtime write path into the function table: a
++;;; `defun` becomes `(define (kl:NAME ...) ...)` and is eval'd here. In the
++;;; HOST namespace (the default) this function is upstream's, unchanged — that
++;;; is what boots Shen. The host ENTERS the agent namespace around an agent
++;;; definition, and there the defun goes to the hook instead: validated by the
++;;; Lean `guard-check` binary, installed into the agent namespace's own table,
++;;; or refused with an error before anything is installed (src/aion-guard.scm).
++;;;
++;;; Two parameters, not two calls, so this file carries no forward reference:
++;;; src/aion-agent.scm wires both of them.
++(define kl:aion-agent-namespace (make-parameter #f))
++(define kl:aion-agent-defun-hook (make-parameter #f))
++
++;;: FAIL CLOSED IN THE AGENT NAMESPACE. `kl:aion-agent-namespace` means an agent
++;;: unit is arriving, and an agent unit is a defun — the only thing that may
++;;: reach the function table there, and only through the hook. Any OTHER form
++;;: must never reach the branch below: that branch `eval`s the form in the HOST
++;;: interaction environment, which is how `(set *pwn* 42)` and `(open ... in)`
++;;: escaped the guard before this check existed. So a non-defun is a REFUSAL,
++;;: never a fall-through.
+ (define (kl:eval-kl expr)
+-  (let ((scm-expr #f)
+-        (translated? #f))
+-    (guard (e [else
+-               (remember-eval-exception! e expr scm-expr translated?)
+-               (raise e)])
+-      (set! scm-expr (kl:_scm.kl->scheme expr))
+-      (set! translated? #t)
+-      (let ((result (if (pair? scm-expr)
+-                        (eval scm-expr)
+-                        scm-expr)))
+-        (if (and (pair? scm-expr) (eq? (car scm-expr) 'define))
+-            (function-name scm-expr)
+-            result)))))
++  (if (kl:aion-agent-namespace)
++      (cond ((not (kl:aion-agent-defun-hook))
++             (error 'aion-guard-refused
++                    "the agent namespace is not wired to the guard: refusing (fail closed)"
++                    "namespace-unwired"))
++            ((and (pair? expr) (eq? (car expr) 'defun))
++             ((kl:aion-agent-defun-hook) expr))
++            (else
++             (error 'aion-guard-refused
++                    "an agent unit is a defun (expressions do not install)"
++                    "not-a-defun")))
++      (let ((scm-expr #f)
++            (translated? #f))
++        (guard (e [else
++                   (remember-eval-exception! e expr scm-expr translated?)
++                   (raise e)])
++          (set! scm-expr (kl:_scm.kl->scheme expr))
++          (set! translated? #t)
++          (let ((result (if (pair? scm-expr)
++                            (eval scm-expr)
++                            scm-expr)))
++            (if (and (pair? scm-expr) (eq? (car scm-expr) 'define))
++                (function-name scm-expr)
++                result))))))
+ 
+ (define (shen-scheme-write-forms scheme-file forms include-chez-import?)
+   (shen-scheme-delete-file-if-exists scheme-file)
+--- a/scripts/build.shen
++++ b/scripts/build.shen
+@@ -449,6 +449,8 @@
+ ;; (include c#34;compiled/extension-factorise-defun.scmc#34;)
+ (include c#34;compiled/extension-programmable-pattern-matching.scmc#34;)
+ (include c#34;compiled/extension-namespaces.scmc#34;)
++(include c#34;src/aion-json.scmc#34;)
++(include c#34;src/aion-guard.scmc#34;)
+ 
+ )
+ "))
+--- /dev/null
++++ b/src/aion-json.scm
+@@ -0,0 +1,212 @@
++;; Aion fork addition — minimal JSON for the line protocols.
++;;
++;; Two protocols use it, and they are the same discipline:
++;;   * the insertion guard's unit/verdict lines (aion/shenhost/klambda_subset.md §5);
++;;   * the host bridge's request/reply lines (aion/shenhost/fork_notes.md patch 3).
++;;
++;; This is deliberately a READER and a WRITER, not a library: the fork needs no
++;; JSON beyond what those two protocols carry, and a dependency that could drift
++;; with an upstream package is worse than sixty lines that cannot.
++;;
++;; Value representation (the only one the writer accepts):
++;;   object -> (aion:json:object (key . value) ...)   keys are strings
++;;   array  -> (aion:json:array value ...)
++;;   string -> string      number -> number
++;;   bool   -> #t / #f     null   -> aion:json:null
++
++(define aion:json:null (string->symbol "aion:json:null"))
++
++(define (aion:json:make-object pairs) (cons 'aion:json:object pairs))
++(define (aion:json:object? x) (and (pair? x) (eq? (car x) 'aion:json:object)))
++(define (aion:json:object-pairs x) (cdr x))
++(define (aion:json:make-array items) (cons 'aion:json:array items))
++(define (aion:json:array? x) (and (pair? x) (eq? (car x) 'aion:json:array)))
++(define (aion:json:array-items x) (cdr x))
++
++;;: an object field, or #f when absent (a missing field is not an error here:
++;;: the caller knows which fields its op needs)
++(define (aion:json:field obj key)
++  (let ((pair (assoc key (aion:json:object-pairs obj))))
++    (and pair (cdr pair))))
++
++;;: like aion:json:field, but absence is a protocol error
++(define (aion:json:require obj key)
++  (let ((value (aion:json:field obj key)))
++    (if value value (error 'aion-json "missing field" key))))
++
++;; ---------------------------------------------------------------- reader
++
++(define (aion:json:read text)
++  (define len (string-length text))
++  (define pos 0)
++  (define (peek) (and (< pos len) (string-ref text pos)))
++  (define (advance!) (set! pos (+ pos 1)))
++  (define (fail why)
++    (error 'aion-json (string-append "bad JSON: " why)
++           (substring text 0 (min len 80))))
++  (define (skip-space!)
++    (let loop ()
++      (let ((c (peek)))
++        (when (and c (memv c '(#\space #\tab #\newline #\return)))
++          (advance!)
++          (loop)))))
++  (define (expect! c)
++    (if (eqv? (peek) c) (advance!) (fail (string-append "expected " (string c)))))
++  (define (parse-value)
++    (skip-space!)
++    (let ((c (peek)))
++      (cond ((not c) (fail "unexpected end of input"))
++            ((eqv? c #\{) (parse-object))
++            ((eqv? c #\[) (parse-array))
++            ((eqv? c #\") (parse-string))
++            ((eqv? c #\t) (parse-literal "true" #t))
++            ((eqv? c #\f) (parse-literal "false" #f))
++            ((eqv? c #\n) (parse-literal "null" aion:json:null))
++            (else (parse-number)))))
++  (define (parse-literal word value)
++    (let ((end (+ pos (string-length word))))
++      (if (and (<= end len) (string=? (substring text pos end) word))
++          (begin (set! pos end) value)
++          (fail (string-append "expected " word)))))
++  (define (parse-object)
++    (advance!)
++    (skip-space!)
++    (if (eqv? (peek) #\})
++        (begin (advance!) (aion:json:make-object '()))
++        (let loop ((pairs '()))
++          (skip-space!)
++          (let ((key (parse-string)))
++            (skip-space!)
++            (expect! #\:)
++            (let ((value (parse-value)))
++              (skip-space!)
++              (let ((c (peek)))
++                (cond ((eqv? c #\,)
++                       (advance!)
++                       (loop (cons (cons key value) pairs)))
++                      ((eqv? c #\})
++                       (advance!)
++                       (aion:json:make-object (reverse (cons (cons key value) pairs))))
++                      (else (fail "expected , or } in an object")))))))))
++  (define (parse-array)
++    (advance!)
++    (skip-space!)
++    (if (eqv? (peek) #\])
++        (begin (advance!) (aion:json:make-array '()))
++        (let loop ((items '()))
++          (let ((value (parse-value)))
++            (skip-space!)
++            (let ((c (peek)))
++              (cond ((eqv? c #\,)
++                     (advance!)
++                     (loop (cons value items)))
++                    ((eqv? c #\])
++                     (advance!)
++                     (aion:json:make-array (reverse (cons value items))))
++                    (else (fail "expected , or ] in an array"))))))))
++  (define (parse-string)
++    (expect! #\")
++    (let loop ((chars '()))
++      (let ((c (peek)))
++        (cond ((not c) (fail "unterminated string"))
++              ((eqv? c #\") (advance!) (list->string (reverse chars)))
++              ((eqv? c #\\)
++               (advance!)
++               (let ((escape (peek)))
++                 (cond ((not escape) (fail "unterminated escape"))
++                       ((eqv? escape #\u)
++                        (if (> (+ pos 5) len)
++                            (fail "truncated \\u escape")
++                            (let* ((hex (substring text (+ pos 1) (+ pos 5)))
++                                   (code (string->number hex 16)))
++                              (if code
++                                  (begin (set! pos (+ pos 5))
++                                         (loop (cons (integer->char code) chars)))
++                                  (fail (string-append "bad \\u escape " hex))))))
++                       (else
++                        (advance!)
++                        (loop (cons (case escape
++                                      ((#\n) #\newline)
++                                      ((#\r) #\return)
++                                      ((#\t) #\tab)
++                                      ((#\b) (integer->char 8))
++                                      ((#\f) (integer->char 12))
++                                      ((#\") #\")
++                                      ((#\\) #\\)
++                                      ((#\/) #\/)
++                                      (else escape))
++                                    chars))))))
++              (else (advance!) (loop (cons c chars)))))))
++  (define (parse-number)
++    (let ((start pos))
++      (let loop ()
++        (let ((c (peek)))
++          (when (and c (memv c '(#\0 #\1 #\2 #\3 #\4 #\5 #\6 #\7 #\8 #\9
++                                 #\- #\+ #\. #\e #\E)))
++            (advance!)
++            (loop))))
++      (let ((token (substring text start pos)))
++        (let ((number (string->number token)))
++          (if number number (fail (string-append "bad number " token)))))))
++  (let ((value (parse-value)))
++    (skip-space!)
++    (if (< pos len) (fail "trailing characters after the value") value)))
++
++;; ---------------------------------------------------------------- writer
++
++(define (aion:json:escape text)
++  (let ((out (open-output-string)))
++    (let loop ((i 0))
++      (when (< i (string-length text))
++        (let ((c (string-ref text i)))
++          (case c
++            ((#\") (put-string out "\\\""))
++            ((#\\) (put-string out "\\\\"))
++            ((#\newline) (put-string out "\\n"))
++            ((#\return) (put-string out "\\r"))
++            ((#\tab) (put-string out "\\t"))
++            (else (if (char<? c #\space)
++                      (put-string out (format "\\u~4,'0x" (char->integer c)))
++                      (put-char out c))))
++          (loop (+ i 1)))))
++    (get-output-string out)))
++
++(define (aion:json:number->string value)
++  (if (and (real? value) (exact? value))
++      (number->string value)
++      (number->string (inexact value))))
++
++(define (aion:json:write value)
++  (let ((out (open-output-string)))
++    (define (write-value v)
++      (cond ((eq? v aion:json:null) (put-string out "null"))
++            ((eq? v #t) (put-string out "true"))
++            ((eq? v #f) (put-string out "false"))
++            ((string? v)
++             (put-char out #\")
++             (put-string out (aion:json:escape v))
++             (put-char out #\"))
++            ((number? v) (put-string out (aion:json:number->string v)))
++            ((aion:json:object? v)
++             (put-char out #\{)
++             (let loop ((pairs (aion:json:object-pairs v)) (first #t))
++               (unless (null? pairs)
++                 (unless first (put-char out #\,))
++                 (put-char out #\")
++                 (put-string out (aion:json:escape (car (car pairs))))
++                 (put-char out #\")
++                 (put-char out #\:)
++                 (write-value (cdr (car pairs)))
++                 (loop (cdr pairs) #f)))
++             (put-char out #\}))
++            ((aion:json:array? v)
++             (put-char out #\[)
++             (let loop ((items (aion:json:array-items v)) (first #t))
++               (unless (null? items)
++                 (unless first (put-char out #\,))
++                 (write-value (car items))
++                 (loop (cdr items) #f)))
++             (put-char out #\]))
++            (else (error 'aion-json "not a JSON value" v))))
++    (write-value value)
++    (get-output-string out)))
+--- /dev/null
++++ b/src/aion-guard.scm
+@@ -0,0 +1,309 @@
++;; Aion fork addition — PATCH 1: the defun hook (the guard's only door).
++;;
++;; THE CONTRACT THIS IMPLEMENTS is aion/shenhost/klambda_subset.md (the frozen
++;; spec: the AST, the wire grammar, the three Care contracts, the line protocol)
++;; and aion/shenhost/fork_notes.md patch 1. The validator is the Lean-compiled
++;; `guard-check` binary; this file never decides anything about a unit, it only
++;; serializes one and carries the binary's verdict back.
++;;
++;; WHY HERE. `kl:eval-kl` (src/primitives.scm) is the single runtime write path
++;; into the function table: a `defun` becomes `(define (kl:NAME ...) ...)` and is
++;; eval'd. Patching that one function means every agent definition passes the
++;; door and no second write path exists (there is no `eval`, no nested `defun`,
++;; and the agent namespace's environment is immutable — see src/aion-agent.scm).
++;;
++;; THE AGENT DEFUN SURFACE. The Json grammar is frozen; the s-expr the host
++;; writes is KLambda for the body plus the two things KLambda cannot spell and
++;; the Care contracts need — the parameter tags and the return tag:
++;;
++;;   (defun NAME (PARAM ...) RET BODY)
++;;   PARAM  = NAME | (NAME TAG)          TAG = plain | knower
++;;   RET    = plain | knower
++;;   BODY   = a node:
++;;            SYMBOL                 var
++;;            NUMBER|STRING|BOOLEAN  literal
++;;            (sym NAME)             symbol literal
++;;            ()                     nil
++;;            (cons A B)             cons cell
++;;            (if C T E) (and A B) (or A B)
++;;            (lam ((NAME TAG) ...) RET BODY)
++;;            (app F A ...)          application (agent functions, recursion)
++;;            (prim P A ...)         primitive call (P must be whitelisted)
++;;
++;; The translation is SYNTACTIC: this file knows no whitelist, no ban list and no
++;; Care rule. `(prim P ...)` is a prim node whatever P is, `(app F ...)` is an
++;; application whatever F is — the Lean guard is the only place that decides, so
++;; there is exactly one implementation of "guarded" (plan Rev 2).
++;;
++;; FAILURE POLICY: fail closed. A missing binary, a dead child, an unparseable
++;; verdict line or a nonzero exit all REFUSE the insert with an error carrying
++;; the reason; nothing installs on any of those paths.
++
++;; The unit, as parsed from the surface form.
++;;   vector: #(NAME PARAMS RET BODY)
++;;   NAME   symbol; PARAMS list of (NAME . TAG) with NAME a symbol and TAG a
++;;   symbol (plain|knower); RET a symbol; BODY the surface node.
++(define (aion:unit-name u) (vector-ref u 0))
++(define (aion:unit-params u) (vector-ref u 1))
++(define (aion:unit-ret u) (vector-ref u 2))
++(define (aion:unit-body u) (vector-ref u 3))
++
++(define aion:unit-tags '(plain knower))
++
++(define (aion:unit-fail why form)
++  (error 'aion-unit (string-append "not an agent unit: " why) form))
++
++(define (aion:unit-tag? x) (and (symbol? x) (memq x aion:unit-tags) #t))
++
++(define (aion:unit-parse-param param)
++  (cond ((symbol? param) (cons param 'plain))
++        ((and (pair? param)
++              (= 2 (length param))
++              (symbol? (car param))
++              (aion:unit-tag? (cadr param)))
++         (cons (car param) (cadr param)))
++        (else (aion:unit-fail "a parameter is NAME or (NAME plain|knower)" param))))
++
++(define (aion:unit-parse form)
++  (unless (pair? form) (aion:unit-fail "a unit is a list: (defun NAME (PARAM ...) plain|knower BODY)" form))
++  (unless (eq? (car form) 'defun)
++    (aion:unit-fail "an agent unit is a defun (expressions do not install)" form))
++  (unless (= 5 (length form))
++    (aion:unit-fail "expected (defun NAME (PARAM ...) RET BODY)" form))
++  (let ((name (cadr form))
++        (params (caddr form))
++        (ret (cadddr form))
++        (body (car (cddddr form))))
++    (unless (symbol? name) (aion:unit-fail "the name must be a symbol" name))
++    (unless (list? params) (aion:unit-fail "the parameter list must be a list" params))
++    (unless (aion:unit-tag? ret) (aion:unit-fail "RET is plain or knower" ret))
++    (vector name (map aion:unit-parse-param params) ret body)))
++
++;; -------------------------------------------------- surface -> Json (§3 wire)
++
++(define (aion:unit-lit->json tag value)
++  (aion:json:make-object
++    (list (cons "k" "lit") (cons "lit" (aion:json:make-object
++                                          (list (cons "t" tag) (cons "v" value)))))))
++
++(define (aion:unit-node->json node)
++  (cond
++    ((symbol? node)
++     (aion:json:make-object
++       (list (cons "k" "var") (cons "name" (symbol->string node)))))
++    ((boolean? node) (aion:unit-lit->json "bool" node))
++    ((and (integer? node) (exact? node)) (aion:unit-lit->json "int" node))
++    ((real? node) (aion:unit-lit->json "float" (number->string (inexact node))))
++    ((string? node) (aion:unit-lit->json "string" node))
++    ((null? node) (aion:json:make-object (list (cons "k" "nil"))))
++    ((pair? node)
++     (let ((head (car node)) (tail (cdr node)))
++       (cond
++         ((and (eq? head 'cons) (= 2 (length tail)))
++          (aion:json:make-object
++            (list (cons "k" "cons")
++                  (cons "hd" (aion:unit-node->json (car tail)))
++                  (cons "tl" (aion:unit-node->json (cadr tail))))))
++         ((and (eq? head 'sym) (= 1 (length tail)) (symbol? (car tail)))
++          (aion:unit-lit->json "symbol" (symbol->string (car tail))))
++         ((and (eq? head 'if) (= 3 (length tail)))
++          (aion:json:make-object
++            (list (cons "k" "if")
++                  (cons "c" (aion:unit-node->json (car tail)))
++                  (cons "t" (aion:unit-node->json (cadr tail)))
++                  (cons "e" (aion:unit-node->json (caddr tail))))))
++         ((and (eq? head 'and) (= 2 (length tail)))
++          (aion:json:make-object
++            (list (cons "k" "and")
++                  (cons "a" (aion:unit-node->json (car tail)))
++                  (cons "b" (aion:unit-node->json (cadr tail))))))
++         ((and (eq? head 'or) (= 2 (length tail)))
++          (aion:json:make-object
++            (list (cons "k" "or")
++                  (cons "a" (aion:unit-node->json (car tail)))
++                  (cons "b" (aion:unit-node->json (cadr tail))))))
++         ((and (eq? head 'lam) (= 3 (length tail)))
++          (let ((params (car tail)) (ret (cadr tail)) (body (caddr tail)))
++            (unless (list? params) (aion:unit-fail "a lam takes a parameter list" params))
++            (unless (aion:unit-tag? ret) (aion:unit-fail "a lam's RET is plain or knower" ret))
++            (aion:json:make-object
++              (list (cons "k" "lam")
++                    (cons "params"
++                          (aion:json:make-array
++                            (map (lambda (p)
++                                   (let ((parsed (aion:unit-parse-param p)))
++                                     (aion:json:make-object
++                                       (list (cons "name" (symbol->string (car parsed)))
++                                             (cons "tag" (symbol->string (cdr parsed)))))))
++                                 params)))
++                    (cons "ret" (symbol->string ret))
++                    (cons "body" (aion:unit-node->json body))))))
++         ((and (eq? head 'app) (>= (length tail) 1))
++          (aion:json:make-object
++            (list (cons "k" "app")
++                  (cons "fn" (aion:unit-node->json (car tail)))
++                  (cons "args" (aion:json:make-array
++                                 (map aion:unit-node->json (cdr tail)))))))
++         ((and (eq? head 'prim) (>= (length tail) 1) (symbol? (car tail)))
++          (aion:json:make-object
++            (list (cons "k" "prim")
++                  (cons "p" (symbol->string (car tail)))
++                  (cons "args" (aion:json:make-array
++                                 (map aion:unit-node->json (cdr tail)))))))
++         (else (aion:unit-fail "unknown node form (a node is a symbol, number, string, boolean, () or one of cons/if/and/or/lam/app/prim/sym)" node)))))
++    (else (aion:unit-fail "unknown node form (a node is a symbol, number, string, boolean, () or one of cons/if/and/or/lam/app/prim/sym)" node))))
++
++;;: the wire unit the validator reads (`{"k":"defun","name":…,"fn":<lam>}`)
++(define (aion:unit->json unit)
++  (aion:json:make-object
++    (list (cons "k" "defun")
++          (cons "name" (symbol->string (aion:unit-name unit)))
++          (cons "fn"
++                (aion:json:make-object
++                  (list (cons "k" "lam")
++                        (cons "params"
++                              (aion:json:make-array
++                                (map (lambda (p)
++                                       (aion:json:make-object
++                                         (list (cons "name" (symbol->string (car p)))
++                                               (cons "tag" (symbol->string (cdr p))))))
++                                     (aion:unit-params unit))))
++                        (cons "ret" (symbol->string (aion:unit-ret unit)))
++                        (cons "body" (aion:unit-node->json (aion:unit-body unit)))))))))
++
++;; ------------------------------------------- surface -> the KLambda to install
++;;
++;; The guard's AST keeps the Care tags; the compiler does not know them. Strip
++;; the surface back to the KLambda the host kernel compiles: `(prim P A …)` ->
++;; `(P A …)`, `(app F A …)` -> `(F A …)`, `(sym S)` -> the symbol literal S.
++;; A bracketed primitive name therefore compiles to `(kl:P …)`, which is exactly
++;; why the agent namespace's primitive table (src/aion-agent.scm) is a real
++;; barrier: a banned name compiles to a binding that namespace does not have.
++
++(define (aion:unit-param-name param)
++  (if (pair? param) (car param) param))
++
++(define (aion:unit-node->klambda node)
++  (cond
++    ((symbol? node) node)
++    ((or (boolean? node) (number? node) (string? node)) node)
++    ((null? node) '())
++    ((pair? node)
++     (let ((head (car node)) (tail (cdr node)))
++       (cond
++         ((and (eq? head 'cons) (= 2 (length tail)))
++          (list 'cons
++                (aion:unit-node->klambda (car tail))
++                (aion:unit-node->klambda (cadr tail))))
++         ((and (eq? head 'sym) (= 1 (length tail))) (car tail))
++         ((eq? head 'if) (cons 'if (map aion:unit-node->klambda tail)))
++         ((eq? head 'and) (cons 'and (map aion:unit-node->klambda tail)))
++         ((eq? head 'or) (cons 'or (map aion:unit-node->klambda tail)))
++         ((eq? head 'lam)
++          (list 'lambda
++                (map aion:unit-param-name (car tail))
++                (aion:unit-node->klambda (caddr tail))))
++         ((eq? head 'app)
++          (cons (aion:unit-node->klambda (car tail))
++                (map aion:unit-node->klambda (cdr tail))))
++         ((eq? head 'prim) (cons (car tail) (map aion:unit-node->klambda (cdr tail))))
++         (else (aion:unit-fail "unknown node form (a node is a symbol, number, string, boolean, () or one of cons/if/and/or/lam/app/prim/sym)" node)))))
++    (else (aion:unit-fail "unknown node form (a node is a symbol, number, string, boolean, () or one of cons/if/and/or/lam/app/prim/sym)" node))))
++
++(define (aion:unit->klambda unit)
++  (list 'defun
++        (aion:unit-name unit)
++        (map aion:unit-param-name (aion:unit-params unit))
++        (aion:unit-node->klambda (aion:unit-body unit))))
++
++;; ------------------------------------------------- the guard-check client
++
++(define aion:guard-binary (make-parameter #f))
++(define aion:guard-child (make-parameter #f))
++(define aion:guard-restarts (make-parameter 0))
++(define aion:guard-max-restarts 2)
++
++(define (aion:guard-binary-path)
++  (or (aion:guard-binary)
++      (let ((from-env (getenv "AION_GUARD_BIN")))
++        (and from-env (not (string=? from-env "")) from-env))
++      (error 'aion-guard
++             "AION_GUARD_BIN is not set: the insertion validator's path is required (fail closed)")))
++
++(define (aion:guard-spawn)
++  (let ((binary (aion:guard-binary-path)))
++    (unless (file-exists? binary)
++      (error 'aion-guard "the insertion validator is missing (fail closed)" binary))
++    (let-values ([(to-child from-child from-error pid)
++                  (open-process-ports binary (buffer-mode line) (native-transcoder))])
++      (aion:guard-child (vector to-child from-child from-error pid)))))
++
++(define (aion:guard-close!)
++  (let ((child (aion:guard-child)))
++    (when child
++      (guard (e (else #f))
++        (close-port (vector-ref child 0))
++        (close-port (vector-ref child 1)))
++      (aion:guard-child #f))))
++
++;;: one unit line in, one reply line out; a dead child is restarted a bounded
++;;: number of times and then the insert is REFUSED (never "unvalidated").
++(define (aion:guard-exchange line)
++  (let loop ((attempt 0))
++    (unless (aion:guard-child) (aion:guard-spawn))
++    (let* ((child (aion:guard-child))
++           (to-child (vector-ref child 0))
++           (from-child (vector-ref child 1)))
++      (put-string to-child line)
++      (newline to-child)
++      (flush-output-port to-child)
++      (let ((reply (get-line from-child)))
++        (if (eof-object? reply)
++            (begin
++              (aion:guard-close!)
++              (if (< attempt aion:guard-max-restarts)
++                  (begin
++                    (aion:guard-restarts (+ 1 (aion:guard-restarts)))
++                    (loop (+ attempt 1)))
++                  (error 'aion-guard
++                         "the insertion validator died mid-stream: refusing the insert (fail closed)")))
++            reply)))))
++
++;;: send ONE wire unit (a json object) and return (ACCEPT . REASON).
++;;: This is the same persistent child for the defun path and for the fixture
++;;: corpus (the gate's T5), so the two cannot drift.
++(define (aion:guard-check-unit unit-json)
++  (let* ((line (aion:json:write unit-json))
++         (reply (aion:guard-exchange line))
++         (verdict (guard (e (else
++                             (error 'aion-guard
++                                    "the validator's reply is not JSON: refusing the insert (fail closed)"
++                                    (if (message-condition? e) (condition-message e) e))))
++                      (aion:json:read reply))))
++    (unless (aion:json:object? verdict)
++      (error 'aion-guard "the validator's reply is not a verdict object (fail closed)" reply))
++    (let ((accept (aion:json:field verdict "accept"))
++          (reason (aion:json:field verdict "reason")))
++      (unless (boolean? accept)
++        (error 'aion-guard "the verdict has no boolean accept field (fail closed)" reply))
++      (cons accept (if (string? reason) reason "")))))
++
++;; --------------------------------------------------------------- the door
++
++;;: set by src/aion-agent.scm (the namespace owns where an accepted unit goes)
++(define aion:agent-installer (make-parameter #f))
++
++;;: Validate then install. A refusal RAISES — that is the defun-time error the
++;;: plan's T2 asks for — and leaves the agent function table untouched.
++(define (aion:install-agent-defun form)
++  (let* ((unit (aion:unit-parse form))
++         (verdict (aion:guard-check-unit (aion:unit->json unit))))
++    (if (not (car verdict))
++        (error 'aion-guard-refused
++               (string-append "the insertion guard refused this definition: " (cdr verdict))
++               (cdr verdict))
++        (let ((install (aion:agent-installer)))
++          (unless install
++            (error 'aion-namespace
++                   "the agent namespace is not wired (src/aion-agent.scm is missing)"))
++          (install unit)))))

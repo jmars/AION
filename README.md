@@ -103,6 +103,7 @@ model endpoint, no container, no GPU, no download.
 | `bash aion/scripts/check-cen.sh` | the axiom core is immutable (11/11 predicates refuse a write); translation coverage/correctness on ≥200 goldens; **residue == 0 after every reduction**, with a deliberate leak proving the check has teeth |
 | `bash aion/scripts/check-regulator.sh` | Venn-Abers ECE ≤ 0.05 per output; the phase plane's monotonicity and veto split; 100k adversarial ticks with zero NaN; tick latency |
 | **`bash aion/scripts/check-e2e.sh`** | **the ONE command**: chains all five gates above, then wake → sleep → wake, the free-energy trend, G1–G4, M1–M7 |
+| `bash aion/scripts/check-shen.sh` | **the live insertion guard**: builds the pinned shen-scheme fork from the committed patch series (first run only; ~6-12 min), then T1–T8 — Shen boots with the patch, a banned primitive is refused AT DEFUN TIME, a clean definition installs and runs through the host bridge, host primitives are absent from the agent namespace, the klambda corpus gets identical verdicts through the live host (13/13 + 21/21), the two namespaces coexist, and a NON-defun form through the door is refused at the seam instead of being host-evaluated. **Conditional** in `check.sh` (see below) |
 | `bash aion/check.sh` | the lane door: every gate in dependency order, nonzero on the first failure |
 
 `check-e2e.sh` stops on the first red in the chain, because a Phase-4 pass means
@@ -175,6 +176,56 @@ There is no Python validator, which is why there is nothing to drift.
 The ROUTING guard is deliberately *not* in Lean: it is a table lookup with no
 proof content, and the bus makes it structural by refusing untagged envelopes.
 
+## The shen-scheme fork — the live insertion guard
+
+The Lean validator is not a library the orchestrator calls before writing a file:
+it is the **fork's own defun path**. `aion/aion/shenhost/patches/` is a
+three-patch series against a pinned upstream:
+
+| pin | value | why |
+| --- | --- | --- |
+| shen-scheme | `c9ed732c3751f1c2232d78c85bc6a206bfe17442` (Shen 43.4) | the brief's pin |
+| Chez Scheme | **10.3.0** | upstream's `Makefile` **and both CI workflows** name 10.3.0 and carry a pinned SHA-256 for it; the brief's 10.4.1 is substituted, per its own compat clause (reason in `fork_notes.md` §0) |
+
+| patch | what it does |
+| --- | --- |
+| `p1-defun-hook.patch` | hooks `kl:eval-kl` — the ONE runtime write path into the function table: in the agent namespace a `defun` is serialized to the frozen Json grammar and sent to `guard-check`; a refusal RAISES (nothing installs), and a missing/dead validator is a refusal too (fail closed). In the agent namespace a `defun` is the ONLY form that may arrive: anything else is refused there, never evaluated in the host environment (the fail-open hole review 191 measured) |
+| `p2-restricted-primitive-table.patch` | the agent namespace is a separate R6RS environment whose import list IS the whitelist: `set`/`value`/`eval-kl`/`load`/`open`/`close`/`get-time`/`set!` are **absent**, and the environment is immutable, so `defun` is the only write path |
+| `p3-host-bridge.patch` | `shen-scheme aion-bridge`: one JSON request per line, one reply per line — the seam a TEA host uses (`update : Model × Msg → (Model', [Cmd])`, Cmds as DATA). The `defun` op also enforces the defun-only rule itself, so neither layer alone can hand a non-defun to the host environment |
+
+```sh
+bash aion/scripts/check-shen.sh          # bootstrap-once, then T1-T8
+AION_WITH_SHEN=1 bash aion/check.sh      # ...or force it inside the lane gate
+```
+
+**Why it is conditional in `check.sh`.** The first run builds Chez Scheme from
+source (~5–12 min on this box) and needs the network for upstream's kernel and
+bootstrap downloads; every later run is incremental and **offline**. The lane gate
+stays fast and offline by default, so `check.sh` runs this gate only when the fork
+has already been built or when `AION_WITH_SHEN=1` asks. Nothing else in the lane
+depends on the fork: the Lean gate remains the authoritative validator, and this
+gate proves the fork actually calls it.
+
+Measured on the last run of `check-shen.sh` (numbers in the gate transcript):
+Shen boots (43.4) with the patch applied and its host namespace still has its own
+`set`/`value`; `(defun evil-set () plain (prim set (sym x) 1))` is refused at
+defun time with `banned-primitive:set` and is not callable afterwards; a clean
+`update` installs and returns `[42, [[{"symbol":"emit"}, "pong"]]]`; `set`,
+`value`, `eval-kl`, `load`, `get-time` answer *unbound* in the agent namespace
+while a host-only `append` named from an accepted definition is
+`unbound-symbol: append` at call time; the committed corpus comes out 13/13
+accepted and 21/21 rejected **through the live host**; after a refusal both
+namespaces still work; and `{"op":"defun","sexpr":"(set *pwn* 42)"}` — which
+mutated a host global in v1 — is now refused with `reason: "not-a-defun"` while
+`*pwn*` stays unbound and `(open "/etc/hostname" in)` leaves no port on the fork
+(T7/T8; see `fork_notes.md` §1, "The fail-open hole, closed").
+
+Three whitelist names have no host binding in this backend — `feed`,
+`number->string`, `string->number` (upstream spells them `n->string`/`string->n`,
+and implements no feed primitive). Naming them is an `unbound-symbol` (fail
+closed, never a working call), and the gate's whitelist cross-check prints them
+on every run rather than hiding the gap.
+
 ## The CPU tier and the real tier
 
 **Runs here (every gate):** the typed bus, the routing guard and its classifier,
@@ -233,7 +284,8 @@ aion/aion/
   bus/{envelope,bus,channels}.py     typed envelopes, the admission table, refusals
   guard/{tags,routing_guard}.py      the classifier and the deny table
   lean/                              the Lean-compiled insertion validator
-  shenhost/                          the defun hook's client + the subset spec + fork notes
+  shenhost/                          the defun hook's client (bridge.py, live.py) + spec
+  shenhost/patches/                  the fork's patch series (pins + recipe in fork_notes.md)
   memory/{codecs,store,search}.py    VAE slots, reconsolidation, fuzzy retrieval
   prolog/server.py                   persistent swipl over JSONL, tier-3 invalidation
   cen/{translate,wm,epoch}.py        the translator, the working-memory loop, epochs
@@ -248,7 +300,7 @@ aion/aion/
   sim/redteam.py                     the adversarial corpus and G1-G4
   telemetry/log.py                   the SQLite per-tick sink
 aion/fixtures/                       committed, seeded, regenerable
-aion/tests/{bus,memory,cen,regulator,lean_guard,e2e}/
+aion/tests/{bus,memory,cen,regulator,lean_guard,e2e,shen}/
 aion/scripts/check-*.sh              the gates
 ```
 

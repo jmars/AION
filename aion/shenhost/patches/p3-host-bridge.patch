@@ -1,0 +1,337 @@
+# Patch 3 — the host bridge: the seam the TEA host uses
+#
+# Applied with `patch -p1` in a checkout of tizoc/shen-scheme @ c9ed732c3751f1c2232d78c85bc6a206bfe17442
+# (aion/scripts/check-shen.sh does this; fork_notes.md is the contract).
+#
+# One JSON request per stdin line, one reply per stdout line, flushed per reply — the
+# same discipline as the validator's protocol, because a second dialect is how two
+# protocols drift apart. `shen-scheme aion-bridge` runs it (the launcher's scheme-start
+# is patched to dispatch the subcommand AFTER Shen is initialized, so a `boot` reply also
+# proves Shen starts with the patch series applied). Cmds are DATA: nothing in the bridge
+# calls anything an agent returned.
+# THE `defun` OP CHECKS THE DEFUN-ONLY RULE ITSELF, independently of patch 1's hook
+# (defense in depth): an agent unit is a defun and an expression does not install, so a
+# regression of either layer alone cannot hand a non-defun to the host environment
+# (review 191's second face of the same hole).
+
+--- a/scripts/build.shen
++++ b/scripts/build.shen
+@@ -369,7 +369,11 @@
+       show-last-error
+       debug-last-error
+       error-location
+-      analyse-symbol?])
++      analyse-symbol?
++      \* `intern` because Shen's reader splits a symbol at the `:`. *\
++      (intern "aion:agent-dispatch")
++      (intern "aion:agent-unbound-reference")
++      (intern "aion:bridge-main")])
+ 
+ (define runtime-global-exports
+   -> (map (function _scm.prefix-global) (value _scm.*static-globals*)))
+@@ -449,9 +453,14 @@
+ ;; (include c#34;compiled/extension-factorise-defun.scmc#34;)
+ (include c#34;compiled/extension-programmable-pattern-matching.scmc#34;)
+ (include c#34;compiled/extension-namespaces.scmc#34;)
+-(include c#34;src/aion-agent.scmc#34;)
++
++;; Aion fork: the agent namespace, its insertion guard and the host bridge.
++;; Last in the body so every primitive and kernel definition they reference
++;; already exists.
+ (include c#34;src/aion-json.scmc#34;)
+ (include c#34;src/aion-guard.scmc#34;)
++(include c#34;src/aion-agent.scmc#34;)
++(include c#34;src/aion-bridge.scmc#34;)
+ 
+ )
+ "))
+@@ -502,11 +511,17 @@
+ (define initialization-body
+   -> "(suppress-greeting #t)
+ 
++;; Aion fork: the host bridge. Shen is initialized FIRST, so a boot reply is
++;; also the proof that Shen starts with the patch applied. fns carries the
++;; program name first (main.c passes the whole argv through scheme-start).
+ (scheme-start
+   (lambda fns
+     (initialize-shen)
+-    (kl:shen-scheme.run-shen (map unicode->shen-string fns))
+-    (exit 0)))")
++    (if (and (pair? fns) (pair? (cdr fns)) (string=? (cadr fns) c#34;aion-bridgec#34;))
++        (aion:bridge-main (map unicode->shen-string (cddr fns)))
++        (begin
++          (kl:shen-scheme.run-shen (map unicode->shen-string fns))
++          (exit 0)))))")
+ 
+ (define program-definition
+   -> (make-string "~A~%~A~%~A~%"
+--- /dev/null
++++ b/src/aion-bridge.scm
+@@ -0,0 +1,267 @@
++;; Aion fork addition — PATCH 3: the host bridge (the seam the TEA host uses).
++;;
++;; One request per stdin line (JSON), one reply per stdout line (JSON), flushed
++;; per reply — the same line discipline as the validator's protocol, because a
++;; second dialect is how two protocols drift apart (fork_notes.md patch 3).
++;;
++;; OPS (see aion/aion/shenhost/live.py, the Python client):
++;;   {"op":"boot"}                       -> versions + host-namespace probes (T1)
++;;   {"op":"defun","sexpr":<surface>}    -> validate + install (T2/T3), the door
++;;   {"op":"defun-json","unit":<json>}   -> validate-only, the fixture corpus (T5)
++;;   {"op":"call","fn":NAME,"args":[v]}  -> run an installed agent function (T3)
++;;   {"op":"agent-eval","sexpr":<expr>}  -> validate + evaluate in the agent namespace
++;;   {"op":"host-eval","sexpr":<kl>}     -> evaluate in the HOST namespace (T6)
++;;   {"op":"resolve","name":NAME}        -> what the agent namespace binds (T4)
++;;   {"op":"primitive-table"}            -> the checked copy the gate compares
++;;   {"op":"exit"}                       -> terminate
++;;
++;; TWO CONVERSIONS, both explicit because the seam is where a host and an agent
++;; agree on data:
++;;   JSON -> KL: number/string/bool as themselves, null -> (), array -> list,
++;;               {"symbol":N} -> the symbol N. An object is refused (a Model is a
++;;               KL value, not a JSON object with ad-hoc meaning).
++;;   KL -> JSON: number/string/bool, () and proper lists -> array, symbol ->
++;;               {"symbol":N}, vector -> {"vector":[...]}, anything else ->
++;;               {"printed":"..."} (opaque, never silently coerced).
++;;
++;; CMDS ARE DATA. Nothing here calls anything the agent returned: a Cmd list
++;; comes back as JSON arrays and symbols, and the host decides what (if anything)
++;; to do with it. No reply path from the bridge into the agent namespace exists.
++
++(define aion:bridge-protocol-version 1)
++
++(define (aion:bridge-reply out value)
++  (put-string out (aion:json:write value))
++  (newline out)
++  (flush-output-port out))
++
++(define (aion:bridge-ok pairs)
++  (aion:json:make-object (cons (cons "ok" #t) pairs)))
++
++(define (aion:bridge-condition-message e)
++  (if (message-condition? e)
++      (condition-message e)
++      (format "~s" e)))
++
++(define (aion:bridge-condition-printed e)
++  (let ((out (open-output-string)))
++    (display-condition e out)
++    (get-output-string out)))
++
++;;: an error reply; a guard REFUSAL also carries the validator's reason
++;;: (`aion-guard-refused`'s first irritant), so a test never parses prose.
++(define (aion:bridge-error->reply e)
++  (let* ((who (if (who-condition? e) (condition-who e) #f))
++         (irritants (if (irritants-condition? e) (condition-irritants e) '())))
++    (aion:json:make-object
++      (append
++        (list (cons "ok" #f)
++              (cons "error" (aion:bridge-condition-message e))
++              (cons "who" (if who (symbol->string who) "")))
++        (if (eq? who 'aion-guard-refused)
++            (list (cons "refused" #t)
++                  (cons "installed" #f)
++                  (cons "reason" (if (pair? irritants) (format "~a" (car irritants)) "")))
++            '())
++        (list (cons "detail" (aion:bridge-condition-printed e)))))))
++
++(define (aion:bridge-read text)
++  (let ((port (open-input-string text)))
++    (let ((form (read port)))
++      (if (eof-object? form)
++          (error 'aion-bridge "empty s-expression")
++          form))))
++
++;; ------------------------------------------------------------- conversions
++
++(define (aion:bridge-value->json value)
++  (cond ((eq? value #t) #t)
++        ((eq? value #f) #f)
++        ((number? value) (if (and (integer? value) (exact? value)) value (inexact value)))
++        ((string? value) value)
++        ((symbol? value) (aion:json:make-object (list (cons "symbol" (symbol->string value)))))
++        ((null? value) (aion:json:make-array '()))
++        ((pair? value)
++         (let loop ((rest value) (items '()))
++           (cond ((null? rest) (aion:json:make-array (reverse items)))
++                 ((pair? rest) (loop (cdr rest) (cons (aion:bridge-value->json (car rest)) items)))
++                 (else (aion:json:make-object
++                        (list (cons "improper"
++                                    (aion:json:make-array
++                                      (reverse (cons (aion:bridge-value->json rest) items))))))))))
++        ((vector? value)
++         (aion:json:make-object
++           (list (cons "vector"
++                       (aion:json:make-array
++                         (map aion:bridge-value->json (vector->list value)))))))
++        (else (aion:json:make-object (list (cons "printed" (format "~s" value)))))))
++
++(define (aion:bridge-json->value json)
++  (cond ((eq? json #t) #t)
++        ((eq? json #f) #f)
++        ((number? json) json)
++        ((string? json) json)
++        ((aion:json:array? json) (map aion:bridge-json->value (aion:json:array-items json)))
++        ((aion:json:object? json)
++         (let ((symbol-name (aion:json:field json "symbol")))
++           (if (and symbol-name (string? symbol-name))
++               (string->symbol symbol-name)
++               (error 'aion-bridge "an object is not a KL argument (only {\"symbol\":N})" json))))
++        ((eq? json aion:json:null) '())
++        (else (error 'aion-bridge "not a JSON value" json))))
++
++;; -------------------------------------------------------------------- ops
++
++(define (aion:bridge-value-or-error thunk)
++  (guard (e (else (aion:json:make-object (list (cons "error" (aion:bridge-condition-message e))))))
++    (thunk)))
++
++(define (aion:bridge-op-boot request)
++  (let* ((shen-version (aion:bridge-value-or-error (lambda () (kl:value '*version*))))
++         (language (aion:bridge-value-or-error (lambda () (kl:value '*language*))))
++         (host-set (aion:bridge-value-or-error
++                     (lambda ()
++                       (kl:set '*aion:bridge-probe* 42)
++                       (kl:value '*aion:bridge-probe*))))
++         (host-eval (aion:bridge-value-or-error (lambda () (kl:eval-kl '(+ 1 2)))))
++         (agent-set (aion:agent-resolve 'set)))
++    (aion:bridge-ok
++      (list (cons "protocol" aion:bridge-protocol-version)
++            (cons "shen-version" (aion:bridge-value->json shen-version))
++            (cons "language" (aion:bridge-value->json language))
++            (cons "chez-version" (scheme-version))
++            (cons "host-set-value" (aion:bridge-value->json host-set))
++            (cons "host-eval" (aion:bridge-value->json host-eval))
++            (cons "agent-set-bound" (aion:agent-resolve-bound? agent-set))))))
++
++;;: THE DOOR: the agent namespace is entered here (kl:aion-agent-namespace), so
++;;: the defun that arrives goes through the hook and nothing else does.
++(define (aion:bridge-op-defun request)
++  (guard (e (else (aion:bridge-error->reply e)))
++    (let* ((text (aion:json:require request "sexpr"))
++           (form (aion:bridge-read (if (string? text) text (format "~a" text)))))
++      ;; THE OP'S OWN CONTRACT, checked HERE and independently of the hook: an
++      ;; agent unit is a defun and an expression does not install (the same rule
++      ;; src/aion-guard.scm's aion:unit-parse states). The hook refuses too
++      ;; (src/primitives.scm), so a regression of either one alone cannot hand a
++      ;; non-defun to the host environment: defense in depth, fail closed.
++      (unless (and (pair? form) (eq? (car form) 'defun))
++        (error 'aion-guard-refused
++               "the defun op refused this form: an agent unit is a defun (expressions do not install)"
++               "not-a-defun"))
++      (parameterize ((kl:aion-agent-namespace #t))
++        (let ((installed (kl:eval-kl form)))
++          (aion:bridge-ok
++            (list (cons "installed" #t)
++                  (cons "name" (symbol->string installed))
++                  (cons "reason" "ok"))))))))
++
++(define (aion:bridge-op-defun-json request)
++  (let ((unit (aion:json:require request "unit")))
++    (guard (e (else (aion:bridge-error->reply e)))
++      (let ((verdict (aion:guard-check-unit unit)))
++        (aion:bridge-ok
++          (list (cons "accept" (car verdict))
++                (cons "reason" (cdr verdict))))))))
++
++(define (aion:bridge-op-call request)
++  (let* ((fn (aion:json:require request "fn"))
++         (args-json (aion:json:field request "args"))
++         (args (if args-json
++                   (if (aion:json:array? args-json)
++                       (map aion:bridge-json->value (aion:json:array-items args-json))
++                       (error 'aion-bridge "args must be a JSON array" args-json))
++                   '()))
++         (name (cond ((string? fn) (string->symbol fn))
++                     ((symbol? fn) fn)
++                     (else (error 'aion-bridge "fn must be a name" fn)))))
++    (guard (e (else (aion:bridge-error->reply e)))
++      (let ((value (aion:agent-call name args)))
++        (aion:bridge-ok (list (cons "value" (aion:bridge-value->json value))))))))
++
++(define (aion:bridge-op-agent-eval request)
++  (guard (e (else (aion:bridge-error->reply e)))
++    (let* ((form (aion:bridge-read (aion:json:require request "sexpr")))
++           (unit (aion:json:make-object
++                     (list (cons "k" "expr")
++                           (cons "fn" (aion:unit-node->json form)))))
++             (verdict (aion:guard-check-unit unit)))
++        (if (not (car verdict))
++            (aion:bridge-ok (list (cons "accept" #f) (cons "reason" (cdr verdict))))
++            (aion:bridge-ok
++              (list (cons "accept" #t)
++                    (cons "reason" "ok")
++                    (cons "value" (aion:bridge-value->json (aion:agent-eval form)))))))))
++
++(define (aion:bridge-op-host-eval request)
++  (guard (e (else (aion:bridge-error->reply e)))
++    (let* ((form (aion:bridge-read (aion:json:require request "sexpr")))
++           (value (kl:eval-kl form)))
++      (aion:bridge-ok (list (cons "value" (aion:bridge-value->json value)))))))
++
++(define (aion:bridge-op-resolve request)
++  (let* ((name (aion:json:require request "name"))
++         (key (cond ((string? name) name) ((symbol? name) (symbol->string name))
++                    (else (error 'aion-bridge "name must be a string" name))))
++         (result (aion:agent-resolve (string->symbol key))))
++    (aion:bridge-ok
++      (list (cons "kl" (aion:agent-resolve-key result))
++            (cons "table" (aion:agent-resolve-table result))
++            (cons "host" (or (aion:agent-resolve-host result) aion:json:null))
++            (cons "bound" (aion:agent-resolve-bound? result))
++            (cons "agent-function" (aion:agent-resolve-agent? result))))))
++
++(define (aion:bridge-op-primitive-table request)
++  (aion:bridge-ok
++    (list (cons "names" (aion:json:make-array
++                          (map (lambda (name) (symbol->string name)) (aion:agent-table-names))))
++          (cons "absent" (aion:json:make-array
++                           (map (lambda (name) (symbol->string name))
++                                (aion:agent-table-absent-names)))))))
++
++(define (aion:bridge-handle line)
++  (guard (e (else (aion:bridge-error->reply e)))
++   (let ((request (guard (e (else #f)) (aion:json:read line))))
++    (if (not (aion:json:object? request))
++        (aion:json:make-object
++          (list (cons "ok" #f) (cons "error" "the request line is not a JSON object")))
++        (let ((op (aion:json:field request "op")))
++          (cond ((equal? op "boot") (aion:bridge-op-boot request))
++                ((equal? op "defun") (aion:bridge-op-defun request))
++                ((equal? op "defun-json") (aion:bridge-op-defun-json request))
++                ((equal? op "call") (aion:bridge-op-call request))
++                ((equal? op "agent-eval") (aion:bridge-op-agent-eval request))
++                ((equal? op "host-eval") (aion:bridge-op-host-eval request))
++                ((equal? op "resolve") (aion:bridge-op-resolve request))
++                ((equal? op "primitive-table") (aion:bridge-op-primitive-table request))
++                ((equal? op "exit") 'aion:bridge-exit)
++                (else
++                 (aion:json:make-object
++                   (list (cons "ok" #f)
++                         (cons "error" (string-append "unknown op: " (format "~a" op))))))))))))
++
++;;: the `aion-bridge` subcommand's entry point (patched into shen-scheme.scm).
++;;: Shen is already initialized when this runs, so a `boot` reply proves the
++;;: kernel came up WITH the patch applied (T1).
++(define (aion:bridge-main args)
++  (let ((in (current-input-port))
++        (out (current-output-port)))
++    (let loop ()
++      (let ((line (get-line in)))
++        (unless (eof-object? line)
++          (let ((reply (aion:bridge-handle line)))
++            (if (eq? reply 'aion:bridge-exit)
++                (exit 0)
++                (aion:bridge-reply out reply)))
++          (loop)))))
++  (exit 0))
++
++;; ------------------------------------------------------------ the final wiring
++;;
++;; The last forms of the runtime library's body, and they must stay last (an
++;; R6RS library body is definitions, then expressions). Installing the hook here
++;; is what makes the agent namespace live: from now on a `defun` arriving inside
++;; `kl:aion-agent-namespace` goes to the Lean-validated door instead of straight
++;; into the function table.
++(aion:agent-installer aion:agent-register!)
++(kl:aion-agent-defun-hook aion:install-agent-defun)

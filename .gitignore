@@ -19,3 +19,9 @@ lean/.lake/
 lean/bin/
 aion/lean/.lake/
 aion/lean/bin/
+
+# The shen-scheme fork's build tree (Chez, shen-scheme, the patched checkout).
+# The SOURCE OF TRUTH is shenhost/patches/*.patch: scripts/check-shen.sh
+# materializes the pinned tarball, applies the series and builds. Nothing here
+# is committed, and the gate is offline once this directory exists.
+.external/

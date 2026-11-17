@@ -56,6 +56,33 @@ gate "Phase 0 insertion guard" scripts/check-lean-guard.sh
 gate "Phase 1 memory"         scripts/check-memory.sh
 gate "Phase 2 CEN"            scripts/check-cen.sh
 gate "Phase 3 regulator"      scripts/check-regulator.sh
+
+# THE SHEN FORK IS CONDITIONAL ON PURPOSE. Its gate builds a real shen-scheme on a
+# real Chez Scheme the first time (~6-12 min) and needs the network for that first
+# bootstrap; after that it is incremental and offline. The lane gate stays fast and
+# offline by default, so it runs check-shen.sh only when the fork has been built or
+# when AION_WITH_SHEN=1 asks for it explicitly (README: "The shen-scheme fork").
+SHEN_EXTERNAL="${AION_SHEN_EXTERNAL:-$ROOT/.external}"
+# Keyed on the BUILD, not on one env var: an explicit AION_SHEN_FORK checkout, a
+# custom AION_SHEN_EXTERNAL cache, or whatever extract directory the bootstrap
+# made inside that cache all count, so a custom cache never silently skips the gate.
+SHEN_BUILT=no
+if [ -n "${AION_SHEN_FORK:-}" ] && [ -x "$AION_SHEN_FORK/_build/bin/shen-scheme" ]; then
+  SHEN_BUILT=yes
+else
+  for shen_exe in "$SHEN_EXTERNAL"/*/_build/bin/shen-scheme; do
+    if [ -x "$shen_exe" ]; then SHEN_BUILT=yes; break; fi
+  done
+fi
+if [ "${AION_WITH_SHEN:-0}" = "1" ] || [ "$SHEN_BUILT" = "yes" ]; then
+  gate "Phase 0 live insertion guard (shen-scheme fork)" scripts/check-shen.sh
+else
+  echo
+  echo "########## [skip] Phase 0 live insertion guard — the fork is not built"
+  echo "  build it once with: bash aion/scripts/check-shen.sh   (or AION_WITH_SHEN=1)"
+  echo "  README: \"The shen-scheme fork — the live insertion guard\" ##########"
+fi
+
 AION_E2E_SKIP_CHAIN=1 gate "Phase 4 end-to-end" scripts/check-e2e.sh
 
 end=$(date +%s)

@@ -1,0 +1,341 @@
+# Patch 2 — the restricted primitive table for the agent namespace
+#
+# Applied with `patch -p1` in a checkout of tizoc/shen-scheme @ c9ed732c3751f1c2232d78c85bc6a206bfe17442
+# (aion/scripts/check-shen.sh does this; fork_notes.md is the contract).
+#
+# The agent namespace is a separate R6RS environment: its imports ARE the whitelist, so
+# set/value/eval-kl/load/open/close/get-time and set! are ABSENT rather than checked at
+# call time (measured by the gate's T4: evaluating them answers unbound identifier). The
+# host namespace is untouched, which is what lets Shen boot (its own bootstrap uses
+# set/value). The table in this file is a CHECKED COPY of Aion/Guard.lean's `whitelist`;
+# aion/tests/shen/check_whitelist.py compares the two and the gate fails on drift.
+
+--- a/scripts/build.shen
++++ b/scripts/build.shen
+@@ -449,6 +449,7 @@
+ ;; (include c#34;compiled/extension-factorise-defun.scmc#34;)
+ (include c#34;compiled/extension-programmable-pattern-matching.scmc#34;)
+ (include c#34;compiled/extension-namespaces.scmc#34;)
++(include c#34;src/aion-agent.scmc#34;)
+ (include c#34;src/aion-json.scmc#34;)
+ (include c#34;src/aion-guard.scmc#34;)
+ 
+--- /dev/null
++++ b/src/aion-agent.scm
+@@ -0,0 +1,316 @@
++;; Aion fork addition — PATCH 2: the agent namespace and its primitive table.
++;;
++;; THE TWO NAMESPACES (klambda_subset.md §1). Shen's own bootstrap needs
++;; `set`/`value`/`open`/`eval-kl`; removing them from the process would stop Shen
++;; from starting at all. So the host namespace is the untouched global
++;; environment, and the AGENT namespace is a separate R6RS environment created
++;; from an explicit import list:
++;;
++;;   * the whitelist's primitive surface (the table below), and
++;;   * no `set!`, no `set`/`value`/`eval-kl`/`load`/`open`/`close`/`get-time`,
++;;     no vector mutation — they are ABSENT, not guarded at call time.
++;;
++;; The environment is IMMUTABLE, which is a second property worth naming: agent
++;; code cannot `define` anything at runtime, so `defun` is the only write path
++;; and this table is the only way code reaches the host. (Measured: `(set! x 1)`
++;; and `kl:set` both answer "unbound identifier" in it — the gate's T4.)
++;;
++;; THE TABLE IS A CHECKED COPY. `Aion/Guard.lean` owns the whitelist (the guard
++;; is the one implementation of "guarded"); this fork needs the same names as
++;; host bindings, and `aion/scripts/check-shen.sh` compares the two lists and
++;; fails on drift. Three entries have no host binding in shen-scheme at all
++;; (measured): `number->string`/`string->number` (upstream spells them
++;; `n->string`/`string->n`) and `feed` (shen-scheme implements no feed
++;; primitive). They stay in the table as `absent` so the copy is complete and
++;; the gap is visible: naming one is a runtime `unbound-symbol`, i.e. fail
++;; closed, never a working call.
++
++(define aion:agent-env (make-parameter #f))
++(define aion:agent-functions (make-parameter #f))
++(define aion:agent-libdir (make-parameter #f))
++
++;;: KL name -> (HOST BINDING . LIBRARY); LIBRARY is chezscheme | runtime | absent.
++;;: `HOST BINDING` is what the compiler emits for that name (the KL->Scheme
++;;: translation is upstream's; this table only says where the binding lives).
++(define aion:agent-primitive-table
++  '((+               +                chezscheme)
++    (-               -                chezscheme)
++    (*               *                chezscheme)
++    (/               non-rational-/   runtime)
++    (mod             kl:mod           runtime)
++    (<               <                chezscheme)
++    (>               >                chezscheme)
++    (<=              <=               chezscheme)
++    (>=              >=               chezscheme)
++    (=               kl:=             runtime)
++    (not             kl:not           runtime)
++    (cons            cons             chezscheme)
++    (hd              car              chezscheme)
++    (tl              cdr              chezscheme)
++    (cn              string-append    chezscheme)
++    (str             kl:str           runtime)
++    (pos             string-ref       chezscheme)
++    (intern          kl:intern        runtime)
++    (number->string  #f               absent)
++    (string->number  #f               absent)
++    (number?         number?          chezscheme)
++    (string?         string?          chezscheme)
++    (symbol?         kl:symbol?       runtime)
++    (cons?           pair?            chezscheme)
++    (trap-error      guard            chezscheme)
++    (feed            #f               absent)))
++
++;;: compile plumbing: what the KL->Scheme translation emits besides the table
++;;: (boolean forcing, the `pos`/`n->string` escapes, the agent dispatcher).
++(define aion:agent-chez-plumbing
++  '(quote if lambda let let* letrec begin and or guard else
++    ;; the compiler's own escapes for whitelisted forms: `()` compiles through
++    ;; `list`, numeric `=` compiles to Chez's `=`, `pos` to string-ref/string,
++    ;; `n->string`/`string->n` to the char converters. None of them is reachable
++    ;; by name from agent source (an application compiles to a `kl:`-prefixed
++    ;; binding, and this environment's `kl:` names are the whitelist), so
++    ;; importing them adds no reachable surface — the guard's whitelist stays
++    ;; the definition.
++    list = eq? equal? null? string string-ref substring string-length
++    integer->char char->integer vector?))
++
++(define aion:agent-runtime-plumbing
++  '(kl:_scm.assert-boolean aion:agent-dispatch aion:agent-unbound-reference))
++
++(define (aion:agent-table-entry kl-name)
++  (let ((key (if (symbol? kl-name) (symbol->string kl-name) kl-name)))
++    (let loop ((entries aion:agent-primitive-table))
++      (cond ((null? entries) #f)
++            ((string=? (symbol->string (car (car entries))) key) (car entries))
++            (else (loop (cdr entries)))))))
++
++(define (aion:agent-table-host-binding kl-name)
++  (let ((entry (aion:agent-table-entry kl-name)))
++    (and entry (cadr entry))))
++
++(define (aion:agent-table-names)
++  (map car aion:agent-primitive-table))
++
++(define (aion:agent-table-absent-names)
++  (map car (filter (lambda (entry) (eq? (caddr entry) 'absent)) aion:agent-primitive-table)))
++
++(define (aion:agent-add-unique! names name)
++  (if (memq name names) names (cons name names)))
++
++(define (aion:agent-table-imports library)
++  (let loop ((entries aion:agent-primitive-table) (names '()))
++    (cond ((null? entries) (reverse names))
++          ((and (eq? (caddr (car entries)) library) (cadr (car entries)))
++           (loop (cdr entries) (aion:agent-add-unique! names (cadr (car entries)))))
++          (else (loop (cdr entries) names)))))
++
++;; ------------------------------------------------------ the agent environment
++
++(define (aion:agent-libdir-path)
++  (or (aion:agent-libdir)
++      (let ((from-env (getenv "AION_SHEN_LIBDIR")))
++        (and from-env (not (string=? from-env "")) from-env))
++      (get-shen-scheme-home-path)))
++
++(define (aion:agent-import-spec library names)
++  (append (list 'only library) names))
++
++(define (aion:agent-environment)
++  (or (aion:agent-env)
++      (let* ((root (aion:agent-libdir-path))
++             (chez-names (let loop ((names aion:agent-chez-plumbing)
++                                    (rest (aion:agent-table-imports 'chezscheme)))
++                           (if (null? rest)
++                               (reverse names)
++                               (loop (aion:agent-add-unique! names (car rest)) (cdr rest)))))
++             (runtime-names (let loop ((names aion:agent-runtime-plumbing)
++                                       (rest (aion:agent-table-imports 'runtime)))
++                              (if (null? rest)
++                                  (reverse names)
++                                  (loop (aion:agent-add-unique! names (car rest)) (cdr rest)))))
++             (env (parameterize ((library-directories
++                                  (cons (cons root root) (library-directories))))
++                    (environment
++                      (aion:agent-import-spec '(chezscheme) (reverse chez-names))
++                      (aion:agent-import-spec '(shen-scheme runtime) (reverse runtime-names))))))
++        (aion:agent-env env)
++        env)))
++
++;; -------------------------------------------------------- the function table
++
++(define (aion:agent-function-table)
++  (or (aion:agent-functions)
++      (let ((table (make-hashtable string-hash string=?)))
++        (aion:agent-functions table)
++        table)))
++
++(define (aion:agent-function-key name)
++  (if (symbol? name) (symbol->string name) name))
++
++(define (aion:agent-defined? name)
++  (and (hashtable-ref (aion:agent-function-table) (aion:agent-function-key name) #f) #t))
++
++(define (aion:agent-installed-names)
++  (map string->symbol
++       (vector->list (hashtable-keys (aion:agent-function-table)))))
++
++;;: An installed agent function. `name` is a SYMBOL, `args` a list.
++(define (aion:agent-call name args)
++  (let* ((key (aion:agent-function-key name))
++         (entry (hashtable-ref (aion:agent-function-table) key #f)))
++    (unless entry
++      (error 'aion-unbound-symbol (string-append "unbound-symbol: " key) name))
++    (let ((params (car entry)) (procedure (cdr entry)))
++      (unless (= (length params) (length args))
++        (error 'aion-arity
++               (string-append "arity: " key " expects " (number->string (length params))
++                              " argument(s)")
++               args))
++      (apply procedure args))))
++
++;;: the late-binding dispatcher the agent environment calls for an agent name
++(define (aion:agent-dispatch name args)
++  (aion:agent-call name args))
++
++(define (aion:agent-unbound-reference name)
++  (error 'aion-unbound-symbol
++         (string-append "unbound-symbol: " (symbol->string name))
++         name))
++
++(define (aion:agent-dispatch-bindings names)
++  (map (lambda (name)
++         (list (string->symbol (string-append "kl:" (symbol->string name)))
++               (list 'lambda 'aion:args
++                     (list 'aion:agent-dispatch (list 'quote name) 'aion:args))))
++       names))
++
++;;: A reference the agent body names but the namespace cannot bind. Binding it
++;;: to a raising closure makes the failure precise ("unbound-symbol:<name>")
++;;: instead of Chez's nameless "attempt to reference unbound identifier".
++(define (aion:agent-unbound-bindings names)
++  (map (lambda (name)
++         (list (string->symbol (string-append "kl:" (symbol->string name)))
++               (list 'lambda 'aion:args
++                     (list 'aion:agent-unbound-reference (list 'quote name)))))
++       names))
++
++;; ---------------------------------------------- free references of a surface
++
++(define (aion:agent-free-references unit)
++  (let ((params (map car (aion:unit-params unit)))
++        (found '()))
++    (define (seen! name)
++      (unless (memq name found) (set! found (cons name found))))
++    (define (walk node bound)
++      (cond
++        ((symbol? node) #f)
++        ((pair? node)
++         (let ((head (car node)) (tail (cdr node)))
++           (cond
++             ((eq? head 'lam)
++              (let ((inner-params (map aion:unit-param-name (car tail))))
++                (walk (caddr tail) (append inner-params bound))))
++             ((eq? head 'app)
++              (let ((fn (car tail)))
++                (when (and (symbol? fn) (not (memq fn bound))) (seen! fn))
++                (for-each (lambda (arg) (walk arg bound)) (cdr tail))))
++             ((eq? head 'prim)
++              ;; a WHITELISTED primitive the fork has no host binding for
++              ;; (`feed`, `number->string`, `string->number`) compiles to a
++              ;; `kl:` call; bind it so the failure is at CALL time with the
++              ;; name in it, not at install time without one.
++              (when (and (symbol? (car tail))
++                         (not (aion:agent-table-host-binding (car tail))))
++                (seen! (car tail)))
++              (for-each (lambda (arg) (walk arg bound)) (cdr tail)))
++             ((eq? head 'cons)
++              (for-each (lambda (arg) (walk arg bound)) tail))
++             ((eq? head 'sym) #f)
++             (else (for-each (lambda (arg) (walk arg bound)) tail)))))))
++    (walk (aion:unit-body unit) params)
++    (reverse found)))
++
++(define (aion:agent-external-references unit)
++  ;;: references the namespace must bind to a raising closure: not a parameter,
++  ;;: not the definition's own name, not an installed function, not a whitelisted
++  ;;: primitive that has a host binding.
++  (let ((own (aion:unit-name unit)))
++    (filter (lambda (name)
++              (not (or (eq? name own)
++                       (aion:agent-defined? name)
++                       (aion:agent-table-host-binding name))))
++            (aion:agent-free-references unit))))
++
++;; ---------------------------------------------------------------- installing
++
++(define (aion:agent-define->lambda form)
++  (unless (and (pair? form) (eq? (car form) 'define) (pair? (cdr form)))
++    (error 'aion-namespace "the compiler did not produce a definition" form))
++  (let ((target (cadr form)) (body (cddr form)))
++    (unless (pair? target)
++      (error 'aion-namespace "the compiler produced a non-lambda definition" form))
++    (unless (= 1 (length body))
++      (error 'aion-namespace "the compiler produced an unexpected definition body" form))
++    (list 'lambda (cdr target) (car body))))
++
++(define (aion:agent-compile unit)
++  (let* ((env (aion:agent-environment))
++         (scheme-form (kl:_scm.kl->scheme (aion:unit->klambda unit)))
++         (lambda-form (aion:agent-define->lambda scheme-form))
++         (names (cons (aion:unit-name unit) (aion:agent-installed-names)))
++         (wrapped (list 'letrec
++                        (append (aion:agent-dispatch-bindings names)
++                                (aion:agent-unbound-bindings
++                                  (aion:agent-external-references unit)))
++                        lambda-form)))
++    (eval wrapped env)))
++
++;;: the installer the hook calls (src/aion-guard.scm) after an ACCEPT
++(define (aion:agent-register! unit)
++  (let* ((procedure (aion:agent-compile unit))
++         (name (aion:unit-name unit)))
++    (hashtable-set! (aion:agent-function-table)
++                    (aion:agent-function-key name)
++                    (cons (aion:unit-params unit) procedure))
++    name))
++
++;; ------------------------------------------------- evaluation in the namespace
++
++(define (aion:agent-eval form)
++  (let* ((env (aion:agent-environment))
++         (names (aion:agent-installed-names))
++         (scheme-form (kl:_scm.kl->scheme (aion:unit-node->klambda form))))
++    (eval (list 'letrec (aion:agent-dispatch-bindings names) scheme-form) env)))
++
++;;: what the namespace binds for a KL name (the table datum AND the env measured)
++(define (aion:agent-resolve name)
++  (let* ((key (if (symbol? name) (symbol->string name) name))
++         (entry (aion:agent-table-entry key))
++         (host (and entry (cadr entry)))
++         (probe-name (if host host (string->symbol (string-append "kl:" key))))
++         (bound? (guard (e (else #f))
++                   (eval probe-name (aion:agent-environment))
++                   #t)))
++    (vector key
++            (cond ((and entry host) "primitive")
++                  (entry "absent")
++                  (else "unknown"))
++            (and host (symbol->string host))
++            bound?
++            (aion:agent-defined? key))))
++
++(define (aion:agent-resolve-key result) (vector-ref result 0))
++(define (aion:agent-resolve-table result) (vector-ref result 1))
++(define (aion:agent-resolve-host result) (vector-ref result 2))
++(define (aion:agent-resolve-bound? result) (vector-ref result 3))
++(define (aion:agent-resolve-agent? result) (vector-ref result 4))
++
++;; --------------------------------------------------------------- the wiring
++;;
++;; The namespace switch stays OFF by default: the host namespace is what boots
++;; Shen and what host scripts use. The host ENTERS the agent namespace around an
++;; agent `defun` (the bridge does it with a parameterize), and inside that
++;; namespace the defun path is the hook. The two assignments that install the
++;; hook are the LAST forms of the runtime library's body (end of
++;; src/aion-bridge.scm): an R6RS library body is definitions then expressions,
++;; so a definition may not follow them.
