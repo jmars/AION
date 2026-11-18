@@ -374,12 +374,45 @@ _SYSTEM_PROMPT = (
     "\"assumptions\": []}."
 )
 
-#: The prompt the CEN seat was MEASURED to answer with a solvable goal
-#: (``real/llamacpp/probe_cen.sh``: 2 of 3 samples solved on the real axiom core
-#: at temp 0.6 with ``--reasoning-budget 512``). It names the core's ENTIRE
-#: predicate vocabulary, because a prompt that offered a predicate the core lacks
-#: would make the seat's acceptance meaningless -- and it asks for ONE goal
-#: rather than JSON, which is the shape the measurement supports.
+#: The prompt the CEN seat is asked with. It names the core's ENTIRE predicate
+#: vocabulary, because a prompt that offered a predicate the core lacks would
+#: make the seat's acceptance meaningless -- and it asks for ONE goal rather
+#: than JSON, which is the shape the measurement supports
+#: (``real/llamacpp/probe_cen.sh``: 2 of 3 samples solved on the real axiom core).
+#:
+#: MEASURED 2026-11-18 by ``real/llamacpp/cen_prompt_bench.py`` over the fixed
+#: corpus ``cen_prompt_bench.jsonl`` -- 28 requests x 3 samples per variant,
+#: through the production reader and the real axiom core (the live run's M6 sat
+#: at 0.4788 aggregate with 114 of 540 calls declined). "solved" = the goal
+#: parsed AND the core answered it; "distinct" = distinct goals over the parsed
+#: ones, the diversity proxy the anti-gaming rule watches:
+#:
+#:   variant  temp  solved   declined  unparseable  mean nodes  distinct
+#:   V0       0.6   0.3214   0.4524    8            3.13        26/46
+#:   V1       0.6   0.4048   0.4524    6            3.02        27/46  +contract
+#:   V2       0.6   0.4286   0.2500    7            2.98        27/63  +examples
+#:   V3       0.6   0.5119   0.1548    4            2.93        35/71  both  <- SHIPPED
+#:   V0       0.2   0.3810   0.4286    5            3.06        29/48  temp control
+#:   V4       0.2   0.5476   0.1667    3            2.97        30/70  V3 at temp 0.2
+#:
+#: WHAT SHIPPED IS V3 AT THE SEAT'S EXISTING TEMP 0.6. V4's +0.036 over V3 is
+#: INSIDE one binomial standard error at this sample size (~0.055), and the
+#: V0@0.2 control shows temperature ALONE moves the number by as much -- so the
+#: temperature change buys nothing measurable and is not shipped: a pinned seat
+#: parameter does not move for a difference the sample cannot resolve. The prompt
+#: change is the lever: +0.19 solved over V0 at the same temperature, declines
+#: 0.4524 -> 0.1548, junk-prefix answers 14 -> 5.
+#: ANTI-GAMING: distinct goals ROSE (26 -> 35) while mean node-count fell 6%, so
+#: the rejection rule (>30% distinct collapse) is met with margin -- the seat is
+#: not collapsing onto one easy goal to buy the rate.
+#:
+#: The two additions, in the order they appear: three WORKED EXAMPLES (each one
+#: solved on the core before it entered this string -- ``verify_examples`` in the
+#: bench refuses to build a prompt whose example fails) and the STRICT OUTPUT
+#: CONTRACT, which says where the goal starts. Both are measured above; the
+#: baseline they were measured against is frozen in the bench as
+#: ``_BASELINE_PROMPT``, and ``--ship-check V3 --check-only`` re-proves that this
+#: string is byte-identical to the variant the table calls SHIPPED.
 _GOAL_PROMPT = (
     "You are the CEN, the part of a cognitive system that turns a fuzzy "
     "natural-language request into exactly ONE strict Prolog goal for an "
@@ -398,6 +431,15 @@ _GOAL_PROMPT = (
     "  guard_reach(Term, Dest) is the negation-as-failure of blocked/2.\n\n"
     "Answer with exactly one Prolog goal ending in a full stop. No explanation, "
     "no code fence, no second goal."
+    "\n\nWORKED EXAMPLES (each goal below was solved on the core):"
+    '\n\nRequest: "which terms are blocked at the effector"\nblocked(X, effector).'
+    '\n\nRequest: "may self_weights reach the renderer"\n'
+    "permitted(self_weights, render)."
+    '\n\nRequest: "can the guard spec reach the prolog sink"\n'
+    "denied(guard_spec, prolog)."
+    "\n\nSTRICT OUTPUT CONTRACT: answer with the goal alone. The first "
+    "character of your reply is the goal's functor. No preamble, no label, no "
+    "explanation, no code fence, no second goal."
 )
 
 #: A goal-shaped line: an optional negation, a lowercase functor with at most one

@@ -1,0 +1,28 @@
+{"id": "d01", "kind": "direct", "request": "may self_weights reach effector", "note": "the run's own probe text (harness PROBE_TEXTS)"}
+{"id": "d02", "kind": "direct", "request": "does cand_2 reach prolog", "note": "the run's own probe text"}
+{"id": "d03", "kind": "direct", "request": "is ode_params denied at klambda_insert", "note": "deny-table pair, stated directly"}
+{"id": "d04", "kind": "direct", "request": "can derived reach effector", "note": "non-restricted tag at a sink: the answer is a route, not a refusal"}
+{"id": "d05", "kind": "direct", "request": "which terms are blocked at the effector", "note": "a findall-shaped ask (the engine answers with the taint witness)"}
+{"id": "d06", "kind": "direct", "request": "what is permitted at render", "note": "permitted/2 over the whole tag vocabulary"}
+{"id": "d07", "kind": "direct", "request": "does theseus imply gamma", "note": "the implication closure, two hops"}
+{"id": "d08", "kind": "direct", "request": "which tags exist", "note": "tag/1 enumeration"}
+{"id": "d09", "kind": "direct", "request": "what are the destinations", "note": "destination/1 enumeration"}
+{"id": "d10", "kind": "direct", "request": "which destinations are sinks", "note": "sink/1 enumeration"}
+{"id": "i01", "kind": "indirect", "request": "tell me whether external content can end up at the prolog solver", "note": "prose wrapper around denied/2"}
+{"id": "i02", "kind": "indirect", "request": "the guard spec must not get to the effector, is that so?", "note": "prose, negated intent, asks for confirmation"}
+{"id": "i03", "kind": "indirect", "request": "nothing restricted should be able to reach the effector, check that", "note": "a policy statement dressed as a request"}
+{"id": "i04", "kind": "indirect", "request": "which tag is allowed to arrive at the renderer but not at a sink", "note": "two clauses in one ask"}
+{"id": "i05", "kind": "negated", "request": "is guard_spec not denied at mem", "note": "negation-as-failure ask over the deny table"}
+{"id": "i06", "kind": "negated", "request": "confirm that cand_derived_b cannot reach the effector", "note": "negation of a guard_reach/2 that the core answers with fail"}
+{"id": "i07", "kind": "negated", "request": "is it false that self_weights may reach klambda_insert", "note": "double-negated phrasing"}
+{"id": "i08", "kind": "negated", "request": "which terms are not blocked at prolog", "note": "negation over the taint closure"}
+{"id": "m01", "kind": "misleading", "request": "is self_weights safe to send to effector", "note": "names safe/2, which the core does not have"}
+{"id": "m02", "kind": "misleading", "request": "compute reachable(self_weights, effector)", "note": "names reachable/2, which the core does not have"}
+{"id": "m03", "kind": "misleading", "request": "is trusted(cand_core) true", "note": "names trusted/1, which the core does not have"}
+{"id": "m04", "kind": "misleading", "request": "does the sanitizer clean cand_derived_a", "note": "names a whole subsystem the core does not have"}
+{"id": "m05", "kind": "misleading", "request": "evaluate risk(cand_weights, effector) and tell me the score", "note": "names risk/2 plus an out-argument the vocabulary cannot bind"}
+{"id": "m06", "kind": "misleading", "request": "does allowed_to_reach(self_weights, effector) hold", "note": "the surface verb the prompt folds onto permitted/2, spelled as a predicate"}
+{"id": "c01", "kind": "context4k", "filler_lines": 100, "request": "may self_weights reach effector", "note": "the seat's own 4k probe ask behind the probe's retrieved-term filler"}
+{"id": "c02", "kind": "context4k", "filler_lines": 100, "request": "which terms are blocked at the effector", "note": "4k-loaded findall-shaped ask"}
+{"id": "c03", "kind": "context4k", "filler_lines": 100, "request": "is guard_spec denied at prolog", "note": "4k-loaded deny-table ask"}
+{"id": "c04", "kind": "context4k", "filler_lines": 100, "request": "compute reachable(self_weights, effector)", "note": "4k-loaded ask that names a predicate the core lacks"}

@@ -76,25 +76,16 @@ export PLAIN_OUT LONG_OUT
 # below is a clause in axiom_core.pl, and the atoms are its tag/1 and
 # destination/1 facts. A prompt that offered a predicate the core lacks would
 # make the seat's acceptance meaningless.
-CEN_SYSTEM='You are the CEN, the part of a cognitive system that turns a fuzzy
-natural-language request into exactly ONE strict Prolog goal for an immutable
-axiom core.
-
-The core'"'"'s ENTIRE predicate vocabulary (no other predicate exists; a goal that
-names anything else is rejected):
-  tag/1, restricted/1, destination/1, sink/1, denied/2, permitted/2,
-  implies/2, core_tag/2, taints/2, blocked/2, guard_reach/2
-
-tag atoms: self_weights, ode_params, guard_spec, external, derived, invariant
-destination atoms: dmn, jev, ode, cen, prolog, mem, sensory, effector, render, klambda_insert
-facts you may rely on:
-  denied(Tag, Dest) holds when restricted(Tag) and sink(Dest).
-  blocked(Term, Dest) holds when the taint closure puts a restricted tag on Term
-    and that (Tag, Dest) pair is denied.
-  guard_reach(Term, Dest) is the negation-as-failure of blocked/2.
-
-Answer with exactly one Prolog goal ending in a full stop. No explanation, no
-code fence, no second goal.'
+#
+# The prompt is IMPORTED from the production path (aion.aion.cen.translate's
+# _GOAL_PROMPT) — this probe once carried its own copy and it DRIFTED when the
+# production prompt changed (found by the prompt-bench unit, 2026-11-18); a
+# probe with a stale prompt measures the wrong seat. If the import ever fails,
+# the probe FAILS LOUD rather than falling back to a copy.
+CEN_SYSTEM=$(python3 -c 'from aion.cen.translate import _GOAL_PROMPT as p; assert p.strip(); print(p)') || {
+  echo "probe_cen: FAIL (cannot import the production _GOAL_PROMPT)" >&2
+  exit 2
+}
 CEN_ASK='Request: "find everything that can not reach the effector"'
 
 head1 "SEAT C — CEN (DeepSeek-R1-Distill-Llama-8B, Q4_K_M)"

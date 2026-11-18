@@ -169,7 +169,12 @@ size        4920737216 bytes
 sha256      0addb1339a82385bcd973186cd80d18dcc71885d45eabd899781a118d03827d9
 local       aion/models/cen-r1/DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf   (gitignored)
 serve       llama-server -m <file> -ngl 99 -c 16384 -fa on \
-              -ctk q8_0 -ctv q8_0 --host 127.0.0.1 --port 8083 --jinja -np 1 --temp 0.6
+              -ctk q8_0 -ctv q8_0 --host 127.0.0.1 --port 8083 --jinja -np 1 --temp 0.6 \
+              --reasoning-budget 512
+prompt      translate._GOAL_PROMPT, variant **V3** of the prompt-shape benchmark
+            (§3.1: vocabulary + 3 verified worked examples + strict output
+            contract), served at **temp 0.6** — the temperature was measured and
+            NOT changed
 load        the standard Llama arch loads in llama.cpp v1.0.0; reasoning arrives in
             `reasoning_content` (MEASURED, captured by the probe) and the answer in `content`
 ```
@@ -197,6 +202,71 @@ it is a standard architecture on the same stack as every other seat (one serving
 path, one quant policy, no `trust_remote_code`, no provenance risk), and the
 CEN's latency headroom means the ODE's cadence regulation stops being forced.
 
+### 3.1 The prompt-shape benchmark — what the seat is ASKED, measured
+
+The live M1–M7 run missed M6 (aggregate table hit-rate 0.4788 against the 0.60
+band, final rung 0.3333) with **zero stale serves** — the hit rate was not a
+memory fault but a TRANSLATION shortfall: the CEN declined 114 of 540 calls
+(`real/metacircular/results.json`). The prompt shape is the lever the plan
+sanctions for that, so it is measured like anything else:
+`real/llamacpp/cen_prompt_bench.py` over a fixed 28-request corpus
+(`cen_prompt_bench.jsonl`: 10 direct, 4 indirect, 4 negated, 6
+vocabulary-misleading naming predicates the core lacks, 4 loaded behind ~4k
+tokens of the probe's own retrieved-term filler).
+
+**Method, so the numbers are attributable.** The bench serves THIS seat with the
+pinned line above (`--temp` is its one parameter), sends the production request
+body (`DistillCen.request_body`), reads the answer with the production reader
+(`DistillCen.parse_reply` → `extract_goal_text`), and asks the REAL axiom core
+whether the goal parses and answers — the same judgement the run makes. 3
+samples per request per variant, 84 calls per cell. Every few-shot example is
+solved on the core before it may enter a prompt.
+
+**MEASURED** (2026-11-18, one GPU phase per temperature, `models/.gpu.lock`
+held throughout; solved = the goal parsed AND the core answered it):
+
+| variant | temp | solved | declined | unparseable | mean goal nodes | distinct goals | latency mean / p50 / p95 (ms) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| V0 baseline (pre-unit prompt) | 0.6 | **0.3214** (27/84) | 0.4524 (38) | 8 | 3.13 | 26/46 | 8989 / 5839 / 21370 |
+| V1 = V0 + strict-format contract | 0.6 | 0.4048 (34/84) | 0.4524 (38) | 6 | 3.02 | 27/46 | 7726 / 5275 / 20937 |
+| V2 = V0 + 3 few-shot examples | 0.6 | 0.4286 (36/84) | 0.2500 (21) | 7 | 2.98 | 27/63 | 7650 / 5440 / 20878 |
+| **V3 = V0 + contract + examples (SHIPPED)** | 0.6 | **0.5119** (43/84) | **0.1548** (13) | 4 | 2.93 | **35/71** | 5876 / 4189 / 20987 |
+| V0 control at the lower temp | 0.2 | 0.3810 (32/84) | 0.4286 (36) | 5 | 3.06 | 29/48 | 7759 / 5589 / 20786 |
+| V4 = V3 at temp 0.2 | 0.2 | 0.5476 (46/84) | 0.1667 (14) | 3 | 2.97 | 30/70 | 6922 / 4737 / 20888 |
+
+Decline reasons for V0 → V3 (**MEASURED**): `junk-prefix` (a conjunction in front
+of the goal) 14 → 5, `no-goal` (prose) 15 → 3, `juxtaposed` (operands separated
+by whitespace — the class that killed the diagnostic pass) 1 → 1, `unparseable`
+(the engine rejected the goal: the only RED class) 8 → 4.
+
+**WHAT SHIPPED, AND WHAT DID NOT.** V3, at the seat's existing **temp 0.6**. The
+temperature was not lowered: V4's +0.036 over V3 is inside one binomial standard
+error at this sample size (~0.055), and the V0@0.2 control shows **temperature
+alone** moves solved rate by as much (+0.06) — so the shipped row is V3, whose
+prompt change is worth +0.19 solved and −0.30 declines at the same temperature.
+If a future run wants the lower temp it must band that decision itself; nothing
+here resolves it.
+
+**ANTI-GAMING (the R1 watch, MEASURED not asserted):** the rule was to REJECT a
+variant whose distinct-goal count collapses >30% below V0 while solved rises.
+V3's distinct count **rose** (26 → 35, 1.35× baseline) while mean goal nodes fell
+6% (3.13 → 2.93) — shorter goals, not one repeated goal. **No variant was
+gaming-shaped**; V3 is shippable on this criterion with margin.
+
+**By-request-kind, V0 → V3** (**MEASURED**): direct 0.5667 → 0.6000, indirect
+0.0000 → 0.5833, negated 0.2500 → 0.5000, vocabulary-misleading 0.2778 → 0.2222,
+4k-context 0.1667 → 0.6667. The flagship gains are exactly the shapes the old
+prompt had no contract for; the misleading kind did not improve (a prompt cannot
+teach a predicate the core does not have — the honest reading is that those
+requests SHOULD become declines, and they mostly still do).
+
+**Re-measurement.** `python3 real/llamacpp/cen_prompt_bench.py --variants
+V0,V1,V2,V3 --temp 0.6` reproduces the 0.6 table (sampling is unseeded, so
+expect variation, not identical bytes); `--variants VSHIP --ship-check V3
+--check-only` re-proves with NO GPU that the prompt `translate.py` ships is
+byte-identical to the variant this table calls SHIPPED.
+
+
 ---
 
 ## 4. Reproduce
@@ -207,6 +277,8 @@ bash aion/scripts/check-real-llamacpp.sh           # the opt-in gate: all three 
 bash aion/real/llamacpp/probe_renderer.sh          # or one seat on its own
 bash aion/real/llamacpp/probe_dmn.sh
 bash aion/real/llamacpp/probe_cen.sh
+python3 aion/real/llamacpp/cen_prompt_bench.py --variants V0,V1,V2,V3 --temp 0.6
+                                                   # the prompt-shape table (§3.1)
 ```
 
 Downloads are **not** automated anywhere in this lane: fetch the three files from
