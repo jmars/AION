@@ -180,3 +180,10 @@ afterwards.
 Nothing else in this draft asks for a decision: M2–M5, M7, the six stops and the
 budget are carried unchanged, and the two proposed bands are the only numbers
 this file moves.
+
+---
+
+**SUPERSEDED (2026-11-18):** the human approved this draft's proposals ("do it")
+and it is frozen as `pre-registration-2.md` — decisions 1–4 resolved there (M1
+2.5x both measures; M6 aggregate 0.45 + zero stale; the bench stays the prompt's
+evidence; no separate smoke). This file remains as the derivation record.

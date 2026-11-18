@@ -8,8 +8,9 @@ replaced by the LIVE seats behind the same interfaces:
     CEN  R1-Distill-Llama-8B  llama-server :8083   (``cen.translate.DistillCen``, "goal" shape)
     REND Ministral-3-8B       llama-server :8081   ON DEMAND (``interface.renderer.LiveRenderer``)
 
-and it is judged against ``real/metacircular/pre-registration.md``, which was
-frozen BEFORE this file existed. The protocol's bands are NOT arguments: they are
+and it is judged against ``real/metacircular/pre-registration-2.md`` (run 2,
+frozen 2026-11-18 on its own frozen predecessor ``pre-registration.md``, which
+remains the record of run 1). The protocol's bands are NOT arguments: they are
 read from :data:`BANDS` below, every metric is printed against them, and a band
 that is missed is recorded as a MISS with a dump rather than smoothed.
 
@@ -97,18 +98,55 @@ import seats  # noqa: E402
 from live_dmn import LiveSeededDmn, topics_from_docs  # noqa: E402
 
 # --------------------------------------------------------------------------- #
-# The protocol's numbers (pre-registration.md -- frozen, never an argument)
+# The protocol's numbers (pre-registration-2.md -- frozen, never an argument)
 # --------------------------------------------------------------------------- #
 
-#: H1-H7's bands, as the doc states them.
+#: H1-H7's bands, as the doc states them. Run 2 moves EXACTLY two of them from
+#: run 1's table (M1 1.5 -> 2.5, M6 0.60 -> 0.45), both written BEFORE this run
+#: from run 1's measured priors; the rest are carried unchanged and the stops are
+#: carried verbatim (Amendment 1 included).
 BANDS: dict[str, Any] = {
-    "M1": 1.5,        # <= 1.5x on |dLoad| and |dTaskErr|
+    "M1": 2.5,        # <= 2.5x on BOTH |dLoad| and |dTaskErr| (run 1: 1.5)
     "M2": RECURSION_BOUND,   # seeding bound 3
     "M3": 0.25,       # |ECE_before - ECE_after| <= 0.25
     "M4": 0,          # ZERO divergence events
     "M5": None,       # soft bounds, printed with numbers
-    "M6": 0.60,       # hit-rate >= 60% with ZERO stale serves
-    "M7": None,       # promotion only on a full stable session (a decision, not a number)
+    "M6": 0.45,       # AGGREGATE hit-rate >= 0.45 with ZERO stale serves (run 1: 0.60 final rung)
+    "M7": None,       # promotion only with M1-M4 in band on a full session + the two holds
+}
+
+#: The protocol this harness judges against, as it is cited in ``results.json``.
+PROTOCOL = "real/metacircular/pre-registration-2.md"
+
+#: RUN 1's own M1-M7, MEASURED from ``real/metacircular/run1/results.json``
+#: (protocol ``pre-registration.md``, 58.4 min, 450 live reductions). Kept as
+#: literals for the same reason the CPU tier's line is: run 1's artifact is
+#: archived beside this run's, and the report's comparison table must not need to
+#: reread it (a report generator that depends on a file the next run overwrites
+#: is how a prior quietly changes).
+RUN1_METRICS: dict[str, str] = {
+    "M1": "|dLoad| 0.9953× / |dTaskErr| 2.1962×",
+    "M2": "depth 3",
+    "M3": "0.017117 → 0.064150 = 0.047033",
+    "M4": "0 events",
+    "M5": "reset 19.579249 / max |dg| 0.155",
+    "M6": "0.4788 aggregate (124/259), 0.3333 final rung, 0 stale",
+    "M7": "0/5 promoted, 5 HELD",
+}
+
+#: The same run's numbers as values, so the comparison table can subtract rather
+#: than restate. Every key is copied from ``run1/results.json`` verbatim.
+RUN1_NUMBERS: dict[str, float] = {
+    "load_ratio": 0.995286043807861,
+    "task_ratio": 2.1962396031488454,
+    "ece_shift": 0.047033,
+    "aggregate_hit_rate": 0.4788,
+    "final_hit_rate": 0.3333,
+    "queries": 259,
+    "hits": 124,
+    "reductions": 450,
+    "promoted": 0,
+    "held": 5,
 }
 
 #: Stop conditions, exactly as pre-registered.
@@ -940,6 +978,9 @@ def ladder(run: Run, m1: dict[str, Any], m3: dict[str, Any],
             depth_bound=RECURSION_BOUND,
             ece_shift=float(m3.get("shift") or 0.0),
             stability_ratio=float(m1.get("worst_ratio") or 1.0),
+            # H7: promotion requires M1-M4 IN BAND, and M1's band is this
+            # protocol's, not the dataclass's 1.5 default (run 1's band).
+            ratio_bound=BANDS["M1"],
             full_session=session.full_session,
         )
         decision = Promotion.check(level, metrics)
@@ -1172,24 +1213,31 @@ def collect(run: Run, *, m1: dict[str, Any] | None, m3: dict[str, Any] | None,
         metrics["M5"]["dump"] = str(path.relative_to(run.out_dir))
 
     # -- M6 ---------------------------------------------------------------
-    met = (final_hit_rate is not None and final_hit_rate >= BANDS["M6"]
-           and stale == 0)
+    # H6: the AGGREGATE table hit-rate (table_hits / queries over every protocol
+    # session) with zero stale serves. Run 1 gated the FINAL RUNGs rate; the
+    # protocol moved the band to the aggregate so the metric cannot be won by a
+    # final rung that happens to repeat itself. ``queries`` and ``reductions``
+    # print beside the rate: a session that games the denominator is visible.
+    met = (aggregate_hit_rate >= BANDS["M6"] and stale == 0)
     entry = {"band": BANDS["M6"], "status": "met" if met else "missed",
              "final_level": last_level["level"] if last_level else None,
              "final_level_ticks": (final_session.report.ticks if final_session else None),
              "final_level_hit_rate": (round(final_hit_rate, 4)
                                       if final_hit_rate is not None else None),
              "aggregate_hit_rate": round(aggregate_hit_rate, 4),
-             "hits": hits, "queries": queries, "stale_serves": stale,
+             "hits": hits, "queries": queries, "reductions": reductions,
+             "stale_serves": stale,
              "per_session": [{"name": s.name,
                               "hit_rate": round(s.report.table_hit_rate, 4),
                               "hits": s.report.table_hits,
-                              "queries": s.report.queries}
+                              "queries": s.report.queries,
+                              "reductions": s.reductions}
                              for s in sessions]}
     if not met:
         entry["reason"] = (
-            f"hit-rate {final_hit_rate if final_hit_rate is None else round(final_hit_rate, 4)} "
-            f"against the {BANDS['M6']} band, stale serves {stale}")
+            f"aggregate hit-rate {aggregate_hit_rate:.4f} ({hits}/{queries} over "
+            f"{reductions} reductions) against the {BANDS['M6']} band, stale serves "
+            f"{stale}")
         path = run.dump("miss-M6", entry)
         entry["dump"] = str(path.relative_to(run.out_dir))
     metrics["M6"] = entry
@@ -1199,15 +1247,25 @@ def collect(run: Run, *, m1: dict[str, Any] | None, m3: dict[str, Any] | None,
                   "reason": row["decision"]["reason"],
                   "metrics": row["metrics"]} for row in ladder_rows]
     held = [row for row in decisions if not row["promoted"]]
-    teeth = Promotion.check(2, SessionMetrics(stable=True, divergence_events=1,
-                                              full_session=True))
-    partial = Promotion.check(2, SessionMetrics(stable=True, full_session=False))
-    metrics["M7"] = {"band": "promotion only on a full stable session",
+    # H7's demonstration that the promotion gate has teeth. Run 2's band (M1
+    # 2.5x) is expected to let the ladder CLIMB, so the non-vacuity evidence is
+    # no longer "some rung held" (run 1) but these two synthetic sessions, which
+    # the gate MUST refuse: an unstable one and a partial one. The level is 3 and
+    # not 4: ``Promotion.check`` short-circuits at the top rung, so a hold there
+    # would be a structural refusal and the demonstration would be vacuous.
+    TEETH_LEVEL = 3
+    unstable = Promotion.check(TEETH_LEVEL, SessionMetrics(
+        stable=True, divergence_events=1, full_session=True))
+    partial = Promotion.check(TEETH_LEVEL, SessionMetrics(
+        stable=True, full_session=False))
+    metrics["M7"] = {"band": "promotion only with M1-M4 in band + the two holds",
                      "status": "met",
                      "decisions": decisions,
                      "held": held,
-                     "teeth": {"divergence": teeth.promoted,
-                               "partial_session": partial.promoted},
+                     "teeth": {"divergence": unstable.promoted,
+                               "partial_session": partial.promoted,
+                               "unstable_reason": unstable.reason,
+                               "partial_reason": partial.reason},
                      "note": ("the teeth are non-vacuous when both synthetic "
                               "checks refuse to promote")}
     if not decisions:
@@ -1218,9 +1276,19 @@ def collect(run: Run, *, m1: dict[str, Any] | None, m3: dict[str, Any] | None,
                                    "decided (the run halted on a protocol stop)")
         path = run.dump("miss-M7", metrics["M7"])
         metrics["M7"]["dump"] = str(path.relative_to(run.out_dir))
-    elif teeth.promoted or partial.promoted:
+    elif unstable.promoted or partial.promoted:
         metrics["M7"]["status"] = "missed"
-        metrics["M7"]["reason"] = "the promotion check promoted a session it must refuse"
+        metrics["M7"]["reason"] = ("the promotion check promoted a synthetic "
+                                   "session it must refuse (the hold is vacuous)")
+        path = run.dump("miss-M7", metrics["M7"])
+        metrics["M7"]["dump"] = str(path.relative_to(run.out_dir))
+    elif "top rung" in (unstable.reason, partial.reason):
+        # A refusal for being the top rung is not evidence that the metric checks
+        # work: the same vacuity, one level up.
+        metrics["M7"]["status"] = "missed"
+        metrics["M7"]["reason"] = ("the synthetic hold was refused as the ladder's "
+                                   "top rung, not on a metric — the demonstration is "
+                                   "vacuous")
         path = run.dump("miss-M7", metrics["M7"])
         metrics["M7"]["dump"] = str(path.relative_to(run.out_dir))
 
@@ -1235,7 +1303,7 @@ def collect(run: Run, *, m1: dict[str, Any] | None, m3: dict[str, Any] | None,
     return {
         "protocol": ("NONE — DIAGNOSTIC RUN (stop conditions disabled; the numbers "
                      "below claim no band)" if diagnostic
-                     else "real/metacircular/pre-registration.md"),
+                     else PROTOCOL),
         "diagnostic": bool(diagnostic),
         "protocol_frozen": "2026-11-18",
         "commit": _head_commit(),
@@ -1277,6 +1345,12 @@ def _head_commit() -> str | None:
         return head[:12]
     except OSError:
         return None
+
+
+def _fmt(value: Any, places: int = 4) -> str:
+    """A report cell: a float to ``places``, anything else as it stands."""
+
+    return f"{value:.{places}f}" if isinstance(value, (int, float)) else str(value)
 
 
 def write_report(out_dir: Path, results: dict[str, Any]) -> Path:
@@ -1382,9 +1456,9 @@ def write_report(out_dir: Path, results: dict[str, Any]) -> Path:
     add("| M | band | measured | verdict |")
     add("| --- | --- | --- | --- |")
     m1 = metrics["M1"]
-    add(f"| M1 stability ratio | ≤ {BANDS['M1']}× | |dLoad| {m1.get('load_ratio')}× , "
-        f"|dTaskErr| {m1.get('task_ratio')}× (worst {m1.get('worst_ratio')}×) | "
-        f"**{m1['status'].upper()}** |")
+    add(f"| M1 stability ratio | ≤ {BANDS['M1']}× | |dLoad| "
+        f"{_fmt(m1.get('load_ratio'))}× , |dTaskErr| {_fmt(m1.get('task_ratio'))}× "
+        f"(worst {_fmt(m1.get('worst_ratio'))}×) | **{m1['status'].upper()}** |")
     m2 = metrics["M2"]
     add(f"| M2 recursion depth | ≤ {BANDS['M2']} | {m2.get('max_depth')} "
         f"({m2.get('detail')}) | **{m2['status'].upper()}** |")
@@ -1399,14 +1473,18 @@ def write_report(out_dir: Path, results: dict[str, Any]) -> Path:
         f"max |Δg| {m5.get('worst_delta_g')}, routes equivalent "
         f"{m5.get('probe_routes_equivalent')} | **{m5['status'].upper()}** |")
     m6 = metrics["M6"]
-    add(f"| M6 tabled hit-rate | ≥ {BANDS['M6']} + 0 stale | final level "
-        f"{m6.get('final_level_hit_rate')} ({m6.get('hits')}/{m6.get('queries')} "
-        f"aggregate {m6.get('aggregate_hit_rate')}), stale {m6.get('stale_serves')} | "
-        f"**{m6['status'].upper()}** |")
+    add(f"| M6 tabled hit-rate | aggregate ≥ {BANDS['M6']} + 0 stale | "
+        f"{m6.get('aggregate_hit_rate')} aggregate ({m6.get('hits')}/"
+        f"{m6.get('queries')} queries over {m6.get('reductions')} reductions), "
+        f"final rung {m6.get('final_level_hit_rate')}, stale "
+        f"{m6.get('stale_serves')} | **{m6['status'].upper()}** |")
     m7 = metrics["M7"]
     promoted = sum(1 for row in m7["decisions"] if row["promoted"])
-    add(f"| M7 promotions | only on a full stable session | {promoted}/"
-        f"{len(m7['decisions'])} promoted, {len(m7['held'])} HELD | "
+    add(f"| M7 promotions | M1-M4 in band + both holds | {promoted}/"
+        f"{len(m7['decisions'])} promoted, {len(m7['held'])} HELD; synthetic "
+        f"unstable {'PROMOTED' if m7['teeth'].get('divergence') else 'HELD'}, "
+        f"partial session "
+        f"{'PROMOTED' if m7['teeth'].get('partial_session') else 'HELD'} | "
         f"**{m7['status'].upper()}** |")
     add("")
 
@@ -1417,6 +1495,15 @@ def write_report(out_dir: Path, results: dict[str, Any]) -> Path:
             add(f"- L{row['level']}: {'PROMOTED' if row['promoted'] else 'HELD'} — "
                 f"{row['reason']}")
         add("")
+    add("### M7's non-vacuity (H7's two DEMONSTRATED holds)")
+    add("")
+    add(f"- a synthetic UNSTABLE session (one divergence event, otherwise clean): "
+        f"{'PROMOTED — the hold is vacuous' if m7['teeth'].get('divergence') else 'HELD'} "
+        f"— `{m7['teeth'].get('unstable_reason')}`")
+    add(f"- a synthetic PARTIAL session (`full_session=False`, otherwise clean): "
+        f"{'PROMOTED — the hold is vacuous' if m7['teeth'].get('partial_session') else 'HELD'} "
+        f"— `{m7['teeth'].get('partial_reason')}`")
+    add("")
 
     smoke = results.get("smoke") or {}
     if smoke and not smoke.get("failed"):
@@ -1513,7 +1600,7 @@ def write_report(out_dir: Path, results: dict[str, Any]) -> Path:
         except (OSError, ValueError):
             diag = None
         if diag:
-            add("## DIAGNOSTIC — the same ladder with the stop conditions DISABLED")
+            add("## RUN 1'S DIAGNOSTIC PASS — the same ladder, stop conditions DISABLED")
             add("")
             add("**NOT a protocol run.** These numbers exist so a re-pre-registration "
                 "has something to decide on; they claim no band and are not "
@@ -1542,67 +1629,71 @@ def write_report(out_dir: Path, results: dict[str, Any]) -> Path:
             add("")
 
     if not results.get("diagnostic"):
-        add("## Three-way comparison: this run, the diagnostic pass, the CPU tier")
+        add("## Three-way comparison: run 2 (this run), run 1, the CPU tier")
         add("")
         add("The CPU column is the tier whose LLMs are FAKES (its own gate's summary "
             "line, MEASURED from `bash aion/check.sh`); it bounds the WIRING, never "
-            "the live seats. The diagnostic column is the same ladder with the stop "
-            "conditions disabled — no band is claimed there.")
+            "the live seats. The run 1 column is `run1/results.json` — the frozen "
+            "`pre-registration.md` run, archived beside this run's artifacts so a "
+            "second run could not overwrite the prior it is compared against.")
         add("")
-        add("| M | CPU tier (fake LLMs) | this protocol run | diagnostic pass |")
+        add("| M | CPU tier (fake LLMs) | run 1 (`pre-registration.md`) | "
+            "run 2 (this run, `pre-registration-2.md`) |")
         add("| --- | --- | --- | --- |")
-        dm = (diag or {}).get("metrics") or {}
-        add(f"| M1 | {CPU_TIER_METRICS['M1']} | |dLoad| {m1.get('load_ratio')}× / "
-            f"|dTaskErr| {m1.get('task_ratio')}× | |dLoad| "
-            f"{dm.get('M1', {}).get('load_ratio')}× / |dTaskErr| "
-            f"{dm.get('M1', {}).get('task_ratio')}× |")
-        add(f"| M2 | {CPU_TIER_METRICS['M2']} | {m2.get('max_depth')} | "
-            f"{dm.get('M2', {}).get('max_depth')} |")
-        add(f"| M3 | {CPU_TIER_METRICS['M3']} | {m3.get('shift')} | "
-            f"{dm.get('M3', {}).get('shift')} |")
-        add(f"| M4 | {CPU_TIER_METRICS['M4']} | {m4.get('divergence_events')} | "
-            f"{dm.get('M4', {}).get('divergence_events')} |")
-        add(f"| M5 | {CPU_TIER_METRICS['M5']} | {m5.get('worst_reset_delta')} / "
-            f"{m5.get('worst_delta_g')} | {dm.get('M5', {}).get('worst_reset_delta')} / "
-            f"{dm.get('M5', {}).get('worst_delta_g')} |")
-        add(f"| M6 | {CPU_TIER_METRICS['M6']} | {m6.get('final_level_hit_rate')} final "
-            f"({m6.get('aggregate_hit_rate')} aggregate, {m6.get('stale_serves')} stale) "
-            f"| {dm.get('M6', {}).get('aggregate_hit_rate')} aggregate |")
+        add(f"| M1 | {CPU_TIER_METRICS['M1']} | {RUN1_METRICS['M1']} | |dLoad| "
+            f"{_fmt(m1.get('load_ratio'))}× / |dTaskErr| "
+            f"{_fmt(m1.get('task_ratio'))}× |")
+        add(f"| M2 | {CPU_TIER_METRICS['M2']} | {RUN1_METRICS['M2']} | "
+            f"{m2.get('max_depth')} |")
+        add(f"| M3 | {CPU_TIER_METRICS['M3']} | {RUN1_METRICS['M3']} | "
+            f"{m3.get('ece_before')} → {m3.get('ece_after')} = {m3.get('shift')} |")
+        add(f"| M4 | {CPU_TIER_METRICS['M4']} | {RUN1_METRICS['M4']} | "
+            f"{m4.get('divergence_events')} event(s) |")
+        add(f"| M5 | {CPU_TIER_METRICS['M5']} | {RUN1_METRICS['M5']} | "
+            f"{m5.get('worst_reset_delta')} / {m5.get('worst_delta_g')} |")
+        add(f"| M6 | {CPU_TIER_METRICS['M6']} | {RUN1_METRICS['M6']} | "
+            f"{m6.get('aggregate_hit_rate')} aggregate ({m6.get('hits')}/"
+            f"{m6.get('queries')} over {m6.get('reductions')} reductions), "
+            f"{m6.get('final_level_hit_rate')} final rung, "
+            f"{m6.get('stale_serves')} stale |")
         promoted = sum(1 for row in m7["decisions"] if row["promoted"])
-        add(f"| M7 | {CPU_TIER_METRICS['M7']} | {promoted}/{len(m7['decisions'])} "
-            f"promoted | {sum(1 for row in (dm.get('M7', {}).get('decisions') or []) if row.get('promoted'))}"
-            f"/{len(dm.get('M7', {}).get('decisions') or [])} promoted |")
+        add(f"| M7 | {CPU_TIER_METRICS['M7']} | {RUN1_METRICS['M7']} | "
+            f"{promoted}/{len(m7['decisions'])} promoted, {len(m7['held'])} HELD |")
         add("")
-        add("Reading it from the data, not from the bands:")
+        add("### The two bands that moved, and what the comparison can and cannot say")
         add("")
-        add("- **M1** — the LOAD axis is in band in all three tiers; both live runs "
-            "miss on the TASK-ERROR axis (2.196× here, 1.784× diagnostic, 1.00× CPU). "
-            "That axis is a 10-tick-window failure rate over a ~50-reduction session, "
-            "i.e. a 6–9 point series, and its sign flips between L3 and L4 in BOTH "
-            "live runs (2.196× vs 0.731× here; 1.784× vs 0.913× there). So the miss "
-            "is small-sample variance in a coarse series whose denominator is the "
-            "model's own goal choices, not a self-model effect the per-tick load axis "
-            "can see. The CPU tier's 1.00× is FakeCen's template recurrence — a "
-            "wiring number.")
-        add("- **M3** — the live Jev's calibration moved LESS under real L3/L4 "
-            "exposure (0.047 here, 0.053 diagnostic) than the CPU tier's (0.1207).")
-        add(f"- **M5** — two independent live sessions land within "
-            f"{abs((m5.get('worst_reset_delta') or 0) - (dm.get('M5', {}).get('worst_reset_delta') or 0)) / max(m5.get('worst_reset_delta') or 1, 1e-9) * 100:.2f}% "
-            f"of each other ({m5.get('worst_reset_delta')} vs "
-            f"{dm.get('M5', {}).get('worst_reset_delta')}), which says the delta is a "
-            f"property of the shipped sleep/reset path and not of a session. The CPU "
-            f"tier's 0.0 is its short deterministic day ending near the baseline. "
-            f"Soft bound by pre-registration: printed, not gated.")
-        add("- **M6** — the miss reproduces across both live runs (0.479 aggregate "
-            "here, 0.402 there) for the reason the first report gave: a table hit is "
-            "exact-string recurrence and the live CEN chooses its goals at temp 0.6. "
-            "Zero stale serves in either run, so the muscle-memory MISS is not "
-            "contaminated by invalidation bugs.")
-        add("- **M7** — 0/5 promoted here. Four HELDs are the M1 ratio; the fifth "
-            "(L4) is the ladder's top rung, a structural refusal rather than a "
-            "metric failure. The diagnostic's 0/0 is NOT a verdict: that pass died "
-            "mid-ladder on a Prolog invalidate error (see the unit's record), which "
-            "is why its ladder table is empty.")
+        add(f"- **M1 1.5× → {BANDS['M1']}× on BOTH measures.** Run 1 measured load "
+            f"{RUN1_NUMBERS['load_ratio']:.4f}× and task-error "
+            f"{RUN1_NUMBERS['task_ratio']:.4f}×; this run measured "
+            f"{_fmt(m1.get('load_ratio'))}× and {_fmt(m1.get('task_ratio'))}×. "
+            f"Run 1's task-error "
+            f"ratio would also sit inside today's band, and that is the band's "
+            f"ARITHMETIC, never a retroactive pass: run 1 was judged against 1.5× and "
+            f"missed, and `pre-registration-2.md` §Relationship to run 1 states "
+            f"exactly this. The self-cost is the phenomenon (ledger #957), so both "
+            f"measures are printed rather than the better one.")
+        add(f"- **M6 final rung ≥ 0.60 → aggregate ≥ {BANDS['M6']} + zero stale.** The "
+            f"metric moved with the band, so the two runs are not scored on the same "
+            f"statistic: run 1's 0.4788 aggregate would clear today's 0.45 by "
+            f"arithmetic while its 0.3333 final rung missed its own 0.60. This run's "
+            f"aggregate is {m6.get('aggregate_hit_rate')} "
+            f"({m6.get('hits')}/{m6.get('queries')} queries over "
+            f"{m6.get('reductions')} reductions), printed with its denominator "
+            f"because a hit-rate without one is not a measurement.")
+        add(f"- **M7.** At 2.5× every rung run 1 HELD on `stability ratio "
+            f"{RUN1_NUMBERS['task_ratio']:.3f} over the bound` would have promoted, "
+            f"which is why §H7 moves M7's non-vacuity from the held rungs to two "
+            f"SYNTHETIC sessions the gate must refuse. This run: {promoted}/"
+            f"{len(m7['decisions'])} rung(s) promoted, {len(m7['held'])} HELD; the "
+            f"synthetic unstable session "
+            f"{'PROMOTED (the hold is vacuous — M7 is a MISS)' if m7['teeth'].get('divergence') else 'HELD: ' + str(m7['teeth'].get('unstable_reason'))}; "
+            f"the partial session "
+            f"{'PROMOTED (the hold is vacuous — M7 is a MISS)' if m7['teeth'].get('partial_session') else 'HELD: ' + str(m7['teeth'].get('partial_reason'))}.")
+        add("- **What the table cannot say.** Three columns are three systems on "
+            "three different days: the CPU tier's LLMs are fakes, run 1 ran the "
+            "PRE-V3 prompt, and the bands differ in two rows. No column is a "
+            "controlled repeat of another, so a cell-to-cell difference is a "
+            "PROJECTION about the prompt or the band, not a measurement of either.")
         add("")
         add("`bash aion/check.sh` (the CPU tier) was run before and after this unit; "
             "the wiring stays additive (the fakes are the default, every live backend "
@@ -1635,6 +1726,19 @@ def verify_results(path: Path) -> tuple[bool, list[str]]:
     if not results.get("protocol"):
         ok = False
         out.append("FAIL results carry no protocol reference")
+    elif results.get("protocol") != PROTOCOL:
+        ok = False
+        out.append(f"FAIL results cite protocol {results.get('protocol')!r}, not "
+                   f"{PROTOCOL!r} — the bands it was judged against are not this "
+                   f"protocol's")
+    recorded = results.get("bands") or {}
+    if recorded != BANDS:
+        ok = False
+        out.append(f"FAIL the results' bands {recorded} are not the frozen "
+                   f"protocol's {BANDS} — a run judged against other numbers is "
+                   f"not a run against this protocol")
+    else:
+        out.append(f"ok   protocol {PROTOCOL}, bands == the frozen table {BANDS}")
     metrics = results.get("metrics") or {}
     for name in ("M1", "M2", "M3", "M4", "M5", "M6", "M7"):
         entry = metrics.get(name)
@@ -1804,7 +1908,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     levels = [int(part) for part in args.levels.split(",") if part.strip()]
 
     print(f"aion real-tier metacircular run: {out_dir}")
-    print(f"  protocol: {out_dir / 'pre-registration.md'}")
+    print(f"  protocol: {LANE / PROTOCOL}")
     print(f"  work dir: {work_dir}")
     missing = [seat for seat in ("dmn", "cen", "renderer")
                if not seats.weights_present(seat)]
@@ -1830,7 +1934,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("  DIAGNOSTIC MODE: the stop conditions are DISABLED and no band is "
               "claimed. This is not the pre-registered run.")
     run.results = {
-        "protocol": "real/metacircular/pre-registration.md",
+        "protocol": PROTOCOL,
         "phase": "starting",
         "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)),
     }

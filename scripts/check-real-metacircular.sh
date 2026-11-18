@@ -15,10 +15,12 @@
 #   (default)         THE RESULTS CHECK. Does NOT run the ladder: a run is an
 #                     EVENT (1–3 h of GPU), not a gate. It reads
 #                     real/metacircular/results.json and checks the protocol's
-#                     acceptance: every band M1–M7 is MET, or its violation is
-#                     RECORDED with a dump that exists on disk; every tripped stop
-#                     condition has its dump; the honesty fields are present. A
-#                     band violated with nothing recording it is the one FAIL.
+#                     acceptance: the file cites real/metacircular/pre-registration-2.md
+#                     and carries ITS frozen band table; every band M1–M7 is MET,
+#                     or its violation is RECORDED with a dump that exists on
+#                     disk; every tripped stop condition has its dump; the honesty
+#                     fields are present. A band violated with nothing recording
+#                     it is the one FAIL.
 #
 # WHAT IT NEVER DOES:
 #   * It never downloads. No seat weights => one SKIP line, exit 0 (the URLs are
@@ -27,8 +29,9 @@
 #     beside the protocol's VRAM rule: dmn+cen (~13.2 GiB) fit; the renderer
 #     (~6.0) is brought up ON DEMAND by the run, never beside them.
 #   * It never re-tunes a band. The bands live in the frozen protocol
-#     (real/metacircular/pre-registration.md) and in the harness's BANDS table;
-#     this gate only reads verdicts.
+#     (real/metacircular/pre-registration-2.md for run 2) and in the harness's
+#     BANDS table; this gate only reads verdicts, and it FAILS a results file
+#     that cites any other protocol or records any other band table.
 #
 # Usage (from the repo root):
 #   AION_MC_QUICK=1 bash aion/scripts/check-real-metacircular.sh   # the smoke
