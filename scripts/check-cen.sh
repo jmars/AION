@@ -20,7 +20,7 @@
 # Step 4 runs the unit's pytest suite (translation, working memory, DMN, corpus).
 #
 # CPU tier only: no network, no LLM endpoint, no container, no model download.
-# The CEN is the DETERMINISTIC FAKE this phase; SenseNovaCen is code only and is
+# The CEN is the DETERMINISTIC FAKE this phase; DistillCen is code only and is
 # never reached from here. Exit status is nonzero on any failure.
 set -uo pipefail
 

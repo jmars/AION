@@ -242,7 +242,7 @@ insertion binary. `swipl 10.0.2`, `torch 2.15.0` (CPU), `torchdiffeq 0.2.5`,
 | stubbed | seam | real tier |
 | --- | --- | --- |
 | DMN generation | `aion/dmn/generator.py`: `FixtureDmn` (and the world's topic-conditioned `SeededDmn`) behind `DmnConfig.use_vllm` | Qwen3-VL-8B-Instruct on vLLM, T≈1.0, thinking off |
-| CEN translation | `aion/cen/translate.py`: `FakeCen` behind the `CenBackend` protocol; `SenseNovaCen` is written but never reached | SenseNova-Loop-9B, thinking on, loop 2 (LightLLM/Transformers) |
+| CEN translation | `aion/cen/translate.py`: `FakeCen` behind the `CenBackend` protocol; `DistillCen` is written but never reached | DeepSeek-R1-Distill-Llama-8B Q4_K_M on llama.cpp/Vulkan, thinking on (`reasoning_content`), temp 0.6 (REVISION 7: SenseNova dropped) |
 | Judge features | `Judge(embedder=...)`: `HashEmbedder` | the DMN's own last hidden state |
 | LoRA regularisation | `SleepCycle._regularise` — a proximal weight-decay step on the CPU heads | L2-SP on pretrained adapters (peft) |
 | Renderer | `aion/interface/renderer.py` renders formal envelopes with templates | Ministral-3-8B-Instruct, T≤0.7 |

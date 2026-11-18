@@ -1,8 +1,9 @@
 # Seat configs — the llama.cpp-Vulkan seat family (real tier, unit R1)
 
 Everything below is what this box actually ran, with the numbers it produced. The
-three seats are the plan's roster (REVISION 5/6) served through **llama.cpp on
-Vulkan** instead of vLLM — a second serving path for the same roster, chosen
+three seats are the plan's roster (REVISIONS 5/6, CEN swapped to the distill by
+REVISION 7) served through **llama.cpp on Vulkan** instead of vLLM — a second
+serving path for the same roster, chosen
 because it is the one that does not need a container, a CUDA toolkit or a
 ROCm-compiled torch: `pacman -S vulkan-radeon` and a 6-minute source build.
 
@@ -152,37 +153,49 @@ vision, on this box, today.
 
 ---
 
-## 3. Seat C (bonus, time-boxed) — SenseNova-Loop-9B community GGUF
+## 3. Seat C — CEN, DeepSeek-R1-Distill-Llama-8B (REVISION 7: the substrate swap)
 
-The CEN seat is `SenseNova-Loop-9B` — the looped arch `B(B(h))`, 24 shared layers
-executed twice — served by LightLLM/Transformers because it has no vLLM
-implementation (plan risk R8). The bonus question: can llama.cpp load a community
-GGUF of it, giving the CEN a cheap Vulkan option?
-
-```
-repo/file   guideboardlabs/SenseNova-Loop-9B-GGUF
-            SenseNova-Loop-9B-Q4_K_M.gguf
-size        5628723552 bytes
-sha256      983a5899fe29c67a73953f40aa0219044aae80868f2de077f6adb004697b79da
-local       aion/models/ces-gguf-probe/SenseNova-Loop-9B-Q4_K_M.gguf
-```
-
-**MEASURED — llama.cpp's own words:**
+The CEN's job is narrow: fuzzy request → ONE strict Prolog goal the immutable axiom
+core can actually solve, plus holding retrieved context. The human ruled
+(`plan` REVISION 7): CEN = the distill on this same Vulkan stack, SenseNova dropped
+from the roster entirely — its supportability never materialized (no vLLM, a
+load-time GGUF refusal, a gated official repo, one open mirror WRONG by +1.0 on all
+81 norm tensors — the record keeps it, `handoff-aion-cen-seat-result`).
 
 ```
-E llama_model_load: error loading model: unknown model architecture: 'sensenova_loop'
-E common_fit_params: encountered an error while trying to fit params to free device memory: failed to load model
-E srv server_run_i: exiting due to model loading error
+repo/file   unsloth/DeepSeek-R1-Distill-Llama-8B-GGUF
+            DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf
+size        4920737216 bytes
+sha256      0addb1339a82385bcd973186cd80d18dcc71885d45eabd899781a118d03827d9
+local       aion/models/cen-r1/DeepSeek-R1-Distill-Llama-8B-Q4_K_M.gguf   (gitignored)
+serve       llama-server -m <file> -ngl 99 -c 16384 -fa on \
+              -ctk q8_0 -ctv q8_0 --host 127.0.0.1 --port 8083 --jinja -np 1 --temp 0.6
+load        the standard Llama arch loads in llama.cpp v1.0.0; reasoning arrives in
+            `reasoning_content` (MEASURED, captured by the probe) and the answer in `content`
 ```
 
-**VERDICT: RED (expected).** The failure is exactly the predicted one and it is
-load-time, not inference-time: the GGUF carries `general.architecture =
-sensenova_loop` and llama.cpp 1.0.0 has no such architecture, so nothing is
-allocated and no token is ever produced. The CEN stays on its custom-arch path
-(LightLLM / Transformers, plan R8); **INTERPRETATION:** a llama.cpp CEN would need
-an upstream arch implementation of the looped decoder plus the two-stream mHC
-(Sinkhorn) plumbing — not a quantization or a config problem, so not a road this
-unit walks.
+**MEASURED** (the gate's own run; the bar is a CAPABILITY bar: plain answers 42, AND
+at least one of three shaped samples yields a goal the real engine ANSWERS —
+single-shot goal quality at temp 0.6 varies, so the hit rate is printed, not
+hidden):
+
+```
+plain    first-token 47.6 ms / 101.61 tok/s — '42': yes (load-integrity probe)
+shaped   first-token 120.7 ms / 99.43 tok/s — 2/3 goals SOLVED on the real axiom core
+         (bindings {'Term': 'cand_derived_b'}); reasoning 2127 chars mean (reasoning_content)
+4k       first-token 1313.0 ms / 93.72 tok/s — prompt 4085 tok; the sample goal arrived
+         malformed (no-goal) — the 16k ctx holds, a longer budget is the lever
+VRAM     5704 MiB loaded (+5639 over idle), 5784 MiB peak — FULLY RESIDENT, no offload
+```
+
+**VERDICT: GREEN.** Against the retired seat, measured on the same card: decode
+**~100 tok/s vs 0.8** (≈125×), TTFT **120 ms vs 11 s** at the CEN-shaped probe,
+VRAM **5.8 GiB resident vs 11–18 GiB offloaded** (half the card freed for DMN +
+renderer), and the ctx ceiling of the old placement (~10k) is gone at the 16k
+serving default. **INTERPRETATION:** what the swap bought was not just speed —
+it is a standard architecture on the same stack as every other seat (one serving
+path, one quant policy, no `trust_remote_code`, no provenance risk), and the
+CEN's latency headroom means the ODE's cadence regulation stops being forced.
 
 ---
 
@@ -193,10 +206,10 @@ bash aion/real/llamacpp/build-llamacpp.sh          # once: pinned source build �
 bash aion/scripts/check-real-llamacpp.sh           # the opt-in gate: all three seats, one at a time
 bash aion/real/llamacpp/probe_renderer.sh          # or one seat on its own
 bash aion/real/llamacpp/probe_dmn.sh
-bash aion/real/llamacpp/probe_ces_gguf.sh
+bash aion/real/llamacpp/probe_cen.sh
 ```
 
-Downloads are **not** automated anywhere in this lane: fetch the four files from
+Downloads are **not** automated anywhere in this lane: fetch the three files from
 the URLs above into `aion/models/<seat>/` (`curl -L -C -`), by hand, once. The gate
 probing a seat whose weights are absent prints one `SKIP` line; with no weights at
 all it exits 0 having done nothing.

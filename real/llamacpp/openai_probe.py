@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """aion/real/llamacpp/openai_probe.py — the ONE measurement, over the OpenAI wire.
 
-Every seat probe (probe_renderer.sh, probe_dmn.sh, probe_ces_gguf.sh) ends here, so
+Every seat probe (probe_renderer.sh, probe_dmn.sh, probe_cen.sh) ends here, so
 "TTFT 412 ms, 24.3 tok/s" means the same thing for every seat. What it measures and
 how, stated so nobody has to read the code to trust a number:
 
@@ -16,6 +16,15 @@ how, stated so nobody has to read the code to trust a number:
               request and after it, in MiB. Card-level (this box has one GPU and
               another worker shares it — hence the lock, not the delta).
 
+REASONING, kept separate from the answer because a thinking seat has two streams.
+A reasoning model's chat template puts its deliberation in a think block, and
+llama.cpp decides WHERE that text surfaces: with `--reasoning-format auto` (the
+default) a template that declares the markers yields `delta.reasoning_content`,
+while `none` leaves the raw tags inline in `delta.content`. This probe records
+BOTH channels and reports which one carried the thinking (`thinking_field`), so
+"the seat thinks" is a measurement about the wire, not an assumption. The answer
+is what a caller acts on; the reasoning is what the CEN's record must show.
+
 stdlib only (urllib): the machinery that measures must not be an install.
 An assistant answer is printed as TEXT, not parsed: these are qualitative sanity
 checks (does it answer in the right language, does it see the shape in the image),
@@ -25,6 +34,7 @@ and a probe that graded its own answer would be measuring itself.
 import argparse
 import base64
 import json
+import re
 import struct
 import sys
 import time
@@ -33,6 +43,10 @@ import urllib.request
 import zlib
 
 VRAM_USED = "/sys/class/drm/card1/device/mem_info_vram_used"
+
+#: The markers a thinking template wraps its deliberation in, so a server that
+#: leaves them inline (--reasoning-format none) is still recognised as thinking.
+_THINK_MARK = re.compile(r"</?think(?:ing)?>", re.I)
 
 
 def vram_mb():
@@ -89,6 +103,10 @@ def chat(base, model, messages, max_tokens, temperature):
         "max_tokens": max_tokens,
         "temperature": temperature,
         "stream": True,
+        # Ask for the usage block on the final chunk: prompt_tokens is how a
+        # "4k-context" claim is checked against what the server actually read,
+        # and a stream that ends without it cannot report one.
+        "stream_options": {"include_usage": True},
     }).encode()
     req = urllib.request.Request(
         base.rstrip("/") + "/v1/chat/completions",
@@ -101,6 +119,10 @@ def chat(base, model, messages, max_tokens, temperature):
     t_first = t_last = None
     chunks = 0
     parts = []
+    r_ttft = None
+    r_first = r_last = None
+    r_chunks = 0
+    r_parts = []
     usage = None
     try:
         with urllib.request.urlopen(req, timeout=900) as resp:
@@ -118,10 +140,21 @@ def chat(base, model, messages, max_tokens, temperature):
                 if ev.get("usage"):
                     usage = ev["usage"]
                 for choice in ev.get("choices") or []:
-                    piece = (choice.get("delta") or {}).get("content")
+                    delta = choice.get("delta") or {}
+                    now = time.monotonic()
+                    # The thinking stream. Counted separately: it is decode work
+                    # the caller waits for but not the answer it acts on.
+                    thought = delta.get("reasoning_content")
+                    if thought:
+                        if r_ttft is None:
+                            r_ttft = now - t0
+                            r_first = now
+                        r_last = now
+                        r_chunks += 1
+                        r_parts.append(thought)
+                    piece = delta.get("content")
                     if not piece:
                         continue
-                    now = time.monotonic()
                     if ttft is None:
                         ttft = now - t0
                         t_first = now
@@ -138,15 +171,35 @@ def chat(base, model, messages, max_tokens, temperature):
 
     wall = time.monotonic() - t0
     decode = ((chunks - 1) / (t_last - t_first)) if (chunks > 1 and t_last > t_first) else 0.0
+    r_decode = ((r_chunks - 1) / (r_last - r_first)) if (r_chunks > 1 and r_last > r_first) else 0.0
     tokens = (usage or {}).get("completion_tokens") or chunks
+    text = "".join(parts).strip()
+    reasoning = "".join(r_parts).strip()
+    if r_chunks:
+        thinking_field = "reasoning_content"
+    elif _THINK_MARK.search(text):
+        thinking_field = "content-inline"
+    else:
+        thinking_field = "none"
+    # A thinking seat's first useful latency is the first token of EITHER stream:
+    # waiting 4.5 s for the first thought token is the wait, whether or not the
+    # answer has started.
+    firsts = [t for t in (ttft, r_ttft) if t is not None]
     return {
+        "first_token_ms": round(min(firsts) * 1000, 1) if firsts else None,
         "ttft_ms": round(ttft * 1000, 1) if ttft is not None else None,
         "decode_tok_s": round(decode, 2),
         "total_tok_s": round(tokens / wall, 2) if wall > 0 else 0.0,
         "completion_tokens": tokens,
         "prompt_tokens": (usage or {}).get("prompt_tokens"),
         "wall_s": round(wall, 3),
-        "text": "".join(parts).strip(),
+        "text": text,
+        "reasoning": reasoning,
+        "thinking_field": thinking_field,
+        "reasoning_ttft_ms": round(r_ttft * 1000, 1) if r_ttft is not None else None,
+        "reasoning_tok_s": round(r_decode, 2),
+        "reasoning_chunks": r_chunks,
+        "reasoning_chars": len(reasoning),
     }
 
 
@@ -156,6 +209,9 @@ def main():
     ap.add_argument("--model", default="local")
     ap.add_argument("--prompt", default="In one sentence, what is the difference "
                                        "between a proof and a measurement?")
+    ap.add_argument("--prompt-file", default=None,
+                    help="read the user content from this file instead of --prompt "
+                         "(a 4k-token filler prompt does not belong on a command line)")
     ap.add_argument("--system", default=None)
     ap.add_argument("--max-tokens", type=int, default=256)
     ap.add_argument("--temperature", type=float, default=0.5)
@@ -173,6 +229,9 @@ def main():
         return 0
 
     content = args.prompt
+    if args.prompt_file:
+        with open(args.prompt_file, encoding="utf-8") as f:
+            content = f.read()
     if args.image:
         with open(args.image, "rb") as f:
             b64 = base64.b64encode(f.read()).decode()

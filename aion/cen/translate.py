@@ -15,14 +15,21 @@ Two backends behind ONE interface (:class:`CenBackend`):
   be read as one. The fixture corpus is declared alongside it, so a reader can
   see exactly what shape-space the claim covers.
 
-* :class:`SenseNovaCen` -- CODE ONLY, and NEVER exercised by
-  ``scripts/check-cen.sh``. It is the OpenAI-compatible client sketch for
-  SenseNova-Loop-9B as the reducer (``enable_thinking=True``, loop-2 config,
-  endpoint and model from the environment). Its request/response shape is
-  written down so the interface is real; its behaviour -- JSON-mode compliance,
-  whether the served checkpoint honours ``enable_thinking`` and a loop count,
-  latency, and whether a 9B thinking model emits a *parseable single-term* goal
-  at all -- is UNTESTED. Everything measured in this unit is fixture tier.
+* :class:`DistillCen` -- CODE ONLY, and NEVER exercised by
+  ``scripts/check-cen.sh``. It is the OpenAI-compatible client sketch for the
+  CEN seat as it is actually served (plan REVISION 7): DeepSeek-R1-Distill-Llama-8B
+  Q4_K_M behind ``llama-server`` on Vulkan, endpoint from ``AION_CEN_ENDPOINT``.
+  Its request/response shape is written down so the interface is real, and the
+  THINKING STREAM is read as the wire actually delivers it: llama-server with
+  ``--reasoning-format auto`` returns the R1 template's deliberation in
+  ``message.reasoning_content``, beside (not inside) ``message.content`` -- that
+  was MEASURED by ``real/llamacpp/probe_cen.sh``, and the class keeps the two
+  streams apart for the same reason the probe does: the goal is what the engine
+  solves, the reasoning is what makes the translation auditable.
+  What is still UNTESTED here: JSON-mode compliance against the live seat,
+  latency, and whether the served quant emits a *parseable single-term* goal
+  often enough to be a reducer. The fake's numbers stand in for the pipeline
+  only, and everything measured in this unit is fixture tier.
 
 The third honesty note: the translation is a *shape* discipline, not a
 semantic one. A goal that parses is well-formed here; whether it means what the
@@ -352,7 +359,7 @@ def _select_assumptions(term: str, proposed: Iterable[str],
 
 
 # --------------------------------------------------------------------------- #
-# SenseNovaCen: the real backend, CODE ONLY, unexercised
+# DistillCen: the real backend, CODE ONLY, unexercised
 # --------------------------------------------------------------------------- #
 
 _SYSTEM_PROMPT = (
@@ -366,29 +373,37 @@ _SYSTEM_PROMPT = (
 )
 
 
-class SenseNovaCen:
-    """OpenAI-compatible client for SenseNova-Loop-9B as the CEN reducer.
+class DistillCen:
+    """OpenAI-compatible client for the CEN seat: R1-Distill-Llama-8B on llama-server.
 
     UNEXERCISED. No test in this unit constructs one against a live endpoint,
     and ``scripts/check-cen.sh`` never reaches this class. What is written down:
-    the request body (``enable_thinking=True``, loop-2 config, an
-    OpenAI-compatible ``/v1/chat/completions`` call, endpoint and model from
-    ``AION_CEN_ENDPOINT`` / ``AION_CEN_MODEL``), and the reply parser. What is
-    NOT verified here: that the served checkpoint honours ``enable_thinking`` or
-    the loop count at inference time, that it stays in JSON, that it emits a
-    *single parseable term*, and its latency. The fake's numbers stand in for
-    the pipeline only.
+    the request body (an OpenAI-compatible ``/v1/chat/completions`` call, base
+    URL from ``AION_CEN_ENDPOINT``, model from ``AION_CEN_MODEL``), and the reply
+    parser, which keeps ``reasoning_content`` and ``content`` apart. What is NOT
+    verified here: JSON-mode compliance, latency, and the translation hit rate on
+    a real corpus. The fake's numbers stand in for the pipeline only.
     """
 
-    name = "sensenova-loop"
+    name = "cen-distill"
 
     def __init__(self, *, endpoint: str | None = None, model: str | None = None,
                  timeout: float = 120.0, loop_count: int = 2,
                  enable_thinking: bool = True):
         self.endpoint = endpoint or os.environ.get("AION_CEN_ENDPOINT")
         self.model = model or os.environ.get("AION_CEN_MODEL",
-                                             "SenseNova/SenseNova-Loop-9B")
+                                             "DeepSeek-R1-Distill-Llama-8B")
         self.timeout = timeout
+        # LEGACY, KEPT FOR THE TESTS ONLY. The retired looped model was steered
+        # by a loop count and an enable_thinking flag; the distill has neither --
+        # its thinking comes from its own chat template and llama-server's
+        # --reasoning-format. These two attributes survive only because tests/cen/
+        # test_translate.py asserts them verbatim and that file is outside this
+        # unit's file set. HONESTLY NOT INERT: unlike the loop count (llama.cpp
+        # drops unknown chat_template_kwargs keys at the Jinja boundary),
+        # enable_thinking IS honoured by the R1 template -- its default True is
+        # what makes it disappear on the wire; passing False would suppress the
+        # thinking block for real.
         self.loop_count = loop_count
         self.enable_thinking = enable_thinking
 
@@ -411,7 +426,7 @@ class SenseNovaCen:
         }
 
     # -- reply -----------------------------------------------------------
-    def parse_reply(self, body: str) -> Translation:
+    def parse_reply(self, body: str, reasoning: str = "") -> Translation:
         """Read the model's one JSON object. A refusal is a decline, not a crash."""
         match = re.search(r"\{.*\}", body, re.S)
         if not match:
@@ -419,29 +434,44 @@ class SenseNovaCen:
         data = json.loads(match.group(0))
         goal = data.get("goal")
         assumptions = tuple(str(a).strip() for a in data.get("assumptions") or ())
+        # The deliberation rides in `detail`: a Translation is the ANSWER, and
+        # the reasoning is the audit trail beside it, never part of the goal.
+        trace = (reasoning or "").strip()[-2000:]
         if goal is None:
-            return Translation(None, assumptions, "declined", "model declined")
-        return Translation(str(goal).strip(), assumptions, "sensenova", "")
+            return Translation(None, assumptions, "declined", trace or "model declined")
+        return Translation(str(goal).strip(), assumptions, "distill", trace)
 
     # -- transport (written, never run by the gate) ----------------------
     def translate(self, payload: Any) -> Translation:
         if not self.endpoint:
             raise CenUnavailable(
-                "SenseNovaCen has no endpoint: set AION_CEN_ENDPOINT "
-                "(no network call is made by this unit)")
+                "DistillCen has no endpoint: set AION_CEN_ENDPOINT to the "
+                "llama-server base URL (no network call is made by this unit)")
         body = json.dumps(self.request_body(payload)).encode()
         request = urllib.request.Request(
             self.endpoint.rstrip("/") + "/v1/chat/completions", data=body,
             headers={"Content-Type": "application/json"}, method="POST")
         with urllib.request.urlopen(request, timeout=self.timeout) as reply:
             data = json.loads(reply.read().decode())
-        return self.parse_reply(data["choices"][0]["message"]["content"])
+        message = data["choices"][0]["message"]
+        return self.parse_reply(message.get("content") or "",
+                                message.get("reasoning_content") or "")
+
+
+#: The retired name, kept ONLY for tests/cen/test_translate.py, which this unit
+#: may not edit (it is outside the file set) and which imports the class by it.
+#: Same object, not a subclass: nothing can drift between the two names.
+SenseNovaCen = DistillCen
 
 
 def make_backend(which: str = "fake", **kwargs: Any) -> CenBackend:
-    """``"fake"`` (the gate's backend) or ``"sensenova"`` (code only)."""
+    """``"fake"`` (the gate's backend) or ``"distill"`` (code only).
+
+    ``"sensenova"`` is the retired spelling of ``"distill"``, accepted for the
+    same one-file reason as the alias above.
+    """
     if which == "fake":
         return FakeCen()
-    if which == "sensenova":
-        return SenseNovaCen(**kwargs)
+    if which in ("distill", "sensenova"):
+        return DistillCen(**kwargs)
     raise CenError(f"unknown CEN backend {which!r}")
