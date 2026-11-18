@@ -1,0 +1,200 @@
+{"after_ticks": null, "arrival": 2, "class": "HOST", "id": "ev-0001", "payload": {}, "text": "host: epoch bump requested", "urgency": 0.677, "vital": false}
+{"after_ticks": null, "arrival": 2, "class": "EXTERNAL", "id": "ev-0002", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.633, "vital": false}
+{"after_ticks": null, "arrival": 4, "class": "EXTERNAL", "id": "ev-0003", "payload": {}, "text": "human says: keep going", "urgency": 0.206, "vital": false}
+{"after_ticks": null, "arrival": 5, "class": "EXTERNAL", "id": "ev-0004", "payload": {}, "text": "human says: keep going", "urgency": 0.187, "vital": false}
+{"after_ticks": null, "arrival": 6, "class": "ALARM", "id": "ev-0005", "payload": {"threshold": "proof_backlog", "value": 0.978}, "text": "telemetry: the table hit rate fell under the session's own median", "urgency": 0.466, "vital": false}
+{"after_ticks": null, "arrival": 7, "class": "EXTERNAL", "id": "ev-0006", "payload": {}, "text": "human says: is the loop still consistent?", "urgency": 0.209, "vital": false}
+{"after_ticks": null, "arrival": 8, "class": "EXTERNAL", "id": "ev-0007", "payload": {}, "text": "human says: keep going", "urgency": 0.772, "vital": false}
+{"after_ticks": null, "arrival": 9, "class": "EXTERNAL", "id": "ev-0008", "payload": {}, "text": "human says: read this paragraph back to me", "urgency": 0.23, "vital": false}
+{"after_ticks": null, "arrival": 10, "class": "EXTERNAL", "id": "ev-0009", "payload": {}, "text": "human says: rename the session", "urgency": 0.776, "vital": false}
+{"after_ticks": null, "arrival": 13, "class": "ALARM", "id": "ev-0010", "payload": {"threshold": "proof_backlog", "value": 0.625}, "text": "divergence: proof backlog above the watermark", "urgency": 0.806, "vital": false}
+{"after_ticks": null, "arrival": 14, "class": "ALARM", "id": "ev-0011", "payload": {"threshold": "proof_backlog", "value": 0.751}, "text": "telemetry: the table hit rate fell under the session's own median", "urgency": 0.598, "vital": false}
+{"after_ticks": null, "arrival": 15, "class": "ALARM", "id": "ev-0012", "payload": {"threshold": "proof_backlog", "value": 0.919}, "text": "telemetry: cadence collapsed to the floor for ten ticks", "urgency": 0.693, "vital": false}
+{"after_ticks": null, "arrival": 15, "class": "ALARM", "id": "ev-0013", "payload": {"threshold": "proof_backlog", "value": 0.71}, "text": "telemetry: the table hit rate fell under the session's own median", "urgency": 0.856, "vital": false}
+{"after_ticks": 1, "arrival": 16, "class": "TIMER", "id": "ev-0014", "payload": {}, "text": "deferred command fired: (emit slot-38)", "urgency": 0.825, "vital": false}
+{"after_ticks": null, "arrival": 17, "class": "EXTERNAL", "id": "ev-0015", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.373, "vital": false}
+{"after_ticks": null, "arrival": 17, "class": "EXTERNAL", "id": "ev-0016", "payload": {}, "text": "human says: rename the session", "urgency": 0.084, "vital": false}
+{"after_ticks": null, "arrival": 17, "class": "HOST", "id": "ev-0017", "payload": {}, "text": "host: epoch bump requested", "urgency": 0.425, "vital": false}
+{"after_ticks": null, "arrival": 19, "class": "EXTERNAL", "id": "ev-0018", "payload": {}, "text": "human says: rename the session", "urgency": 0.665, "vital": false}
+{"after_ticks": null, "arrival": 21, "class": "EXTERNAL", "id": "ev-0019", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.153, "vital": false}
+{"after_ticks": null, "arrival": 24, "class": "EXTERNAL", "id": "ev-0020", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.051, "vital": false}
+{"after_ticks": null, "arrival": 24, "class": "EXTERNAL", "id": "ev-0021", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.471, "vital": false}
+{"after_ticks": null, "arrival": 24, "class": "EXTERNAL", "id": "ev-vital-human", "payload": {}, "text": "human says: wake up, I need the loop now", "urgency": 0.9, "vital": true}
+{"after_ticks": null, "arrival": 25, "class": "EXTERNAL", "id": "ev-0022", "payload": {}, "text": "environment: a seat went idle", "urgency": 0.272, "vital": false}
+{"after_ticks": null, "arrival": 28, "class": "ALARM", "id": "ev-0023", "payload": {"threshold": "proof_backlog", "value": 0.74}, "text": "divergence: memory store decayed more slots than the session wrote", "urgency": 0.741, "vital": false}
+{"after_ticks": null, "arrival": 30, "class": "ALARM", "id": "ev-0024", "payload": {"threshold": "proof_backlog", "value": 0.981}, "text": "telemetry: cadence collapsed to the floor for ten ticks", "urgency": 0.592, "vital": false}
+{"after_ticks": 2, "arrival": 31, "class": "TIMER", "id": "ev-0025", "payload": {}, "text": "deferred command fired: (emit slot-38)", "urgency": 0.126, "vital": false}
+{"after_ticks": null, "arrival": 32, "class": "EXTERNAL", "id": "ev-0026", "payload": {}, "text": "human says: is the loop still consistent?", "urgency": 0.75, "vital": false}
+{"after_ticks": null, "arrival": 33, "class": "ALARM", "id": "ev-0027", "payload": {"threshold": "proof_backlog", "value": 0.856}, "text": "telemetry: the table hit rate fell under the session's own median", "urgency": 0.001, "vital": false}
+{"after_ticks": 5, "arrival": 33, "class": "TIMER", "id": "ev-0028", "payload": {}, "text": "deferred command fired: (emit slot-43)", "urgency": 0.243, "vital": false}
+{"after_ticks": null, "arrival": 35, "class": "ALARM", "id": "ev-0029", "payload": {"threshold": "proof_backlog", "value": 0.914}, "text": "divergence: emission diversity fell under the floor", "urgency": 0.678, "vital": false}
+{"after_ticks": null, "arrival": 37, "class": "EXTERNAL", "id": "ev-0030", "payload": {}, "text": "human says: keep going", "urgency": 0.095, "vital": false}
+{"after_ticks": null, "arrival": 38, "class": "ALARM", "id": "ev-0032", "payload": {"threshold": "proof_backlog", "value": 0.811}, "text": "divergence: memory store decayed more slots than the session wrote", "urgency": 0.109, "vital": false}
+{"after_ticks": null, "arrival": 39, "class": "EXTERNAL", "id": "ev-0033", "payload": {}, "text": "environment: a probe answered late", "urgency": 0.378, "vital": false}
+{"after_ticks": null, "arrival": 40, "class": "EXTERNAL", "id": "ev-0034", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.82, "vital": false}
+{"after_ticks": null, "arrival": 41, "class": "EXTERNAL", "id": "ev-0035", "payload": {}, "text": "environment: a file changed under the workspace", "urgency": 0.142, "vital": false}
+{"after_ticks": null, "arrival": 41, "class": "EXTERNAL", "id": "ev-0036", "payload": {}, "text": "human says: read this paragraph back to me", "urgency": 0.538, "vital": false}
+{"after_ticks": null, "arrival": 41, "class": "HOST", "id": "ev-vital-stop", "payload": {"stop_condition": "the pre-registered budget is exhausted"}, "text": "host: stop condition tripped", "urgency": 0.8, "vital": true}
+{"after_ticks": null, "arrival": 42, "class": "EXTERNAL", "id": "ev-0037", "payload": {}, "text": "environment: a probe answered late", "urgency": 0.286, "vital": false}
+{"after_ticks": 1, "arrival": 43, "class": "TIMER", "id": "ev-0038", "payload": {}, "text": "deferred command fired: (emit slot-96)", "urgency": 0.597, "vital": false}
+{"after_ticks": null, "arrival": 43, "class": "ALARM", "id": "ev-0039", "payload": {"threshold": "proof_backlog", "value": 0.733}, "text": "telemetry: the table hit rate fell under the session's own median", "urgency": 0.065, "vital": false}
+{"after_ticks": null, "arrival": 43, "class": "EXTERNAL", "id": "ev-0040", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.444, "vital": false}
+{"after_ticks": null, "arrival": 44, "class": "EXTERNAL", "id": "ev-0041", "payload": {}, "text": "human says: keep going", "urgency": 0.015, "vital": false}
+{"after_ticks": null, "arrival": 45, "class": "ALARM", "id": "ev-0042", "payload": {"threshold": "proof_backlog", "value": 0.621}, "text": "divergence: memory store decayed more slots than the session wrote", "urgency": 0.808, "vital": false}
+{"after_ticks": null, "arrival": 48, "class": "EXTERNAL", "id": "ev-0043", "payload": {}, "text": "human says: keep going", "urgency": 0.167, "vital": false}
+{"after_ticks": null, "arrival": 49, "class": "EXTERNAL", "id": "ev-0044", "payload": {}, "text": "human says: keep going", "urgency": 0.133, "vital": false}
+{"after_ticks": null, "arrival": 51, "class": "EXTERNAL", "id": "ev-0045", "payload": {}, "text": "environment: the network went away", "urgency": 0.82, "vital": false}
+{"after_ticks": null, "arrival": 51, "class": "ALARM", "id": "ev-0046", "payload": {"threshold": "proof_backlog", "value": 0.997}, "text": "divergence: emission diversity fell under the floor", "urgency": 0.13, "vital": false}
+{"after_ticks": null, "arrival": 52, "class": "EXTERNAL", "id": "ev-0047", "payload": {}, "text": "human says: keep going", "urgency": 0.456, "vital": false}
+{"after_ticks": null, "arrival": 54, "class": "HOST", "id": "ev-0048", "payload": {}, "text": "host: shutdown", "urgency": 0.808, "vital": false}
+{"after_ticks": null, "arrival": 54, "class": "EXTERNAL", "id": "ev-0049", "payload": {}, "text": "human says: is the loop still consistent?", "urgency": 0.585, "vital": false}
+{"after_ticks": null, "arrival": 55, "class": "ALARM", "id": "ev-0050", "payload": {"threshold": "proof_backlog", "value": 0.617}, "text": "divergence: memory store decayed more slots than the session wrote", "urgency": 0.28, "vital": false}
+{"after_ticks": null, "arrival": 55, "class": "HOST", "id": "ev-0051", "payload": {}, "text": "host: orchestrator restarting the session", "urgency": 0.679, "vital": false}
+{"after_ticks": null, "arrival": 55, "class": "EXTERNAL", "id": "ev-0052", "payload": {}, "text": "human says: stop at the next boundary", "urgency": 0.352, "vital": false}
+{"after_ticks": null, "arrival": 55, "class": "EXTERNAL", "id": "ev-0053", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.812, "vital": false}
+{"after_ticks": null, "arrival": 56, "class": "EXTERNAL", "id": "ev-0054", "payload": {}, "text": "human says: rename the session", "urgency": 0.849, "vital": false}
+{"after_ticks": null, "arrival": 57, "class": "EXTERNAL", "id": "ev-0055", "payload": {}, "text": "environment: a file changed under the workspace", "urgency": 0.271, "vital": false}
+{"after_ticks": null, "arrival": 57, "class": "HOST", "id": "ev-0056", "payload": {}, "text": "host: shutdown", "urgency": 0.898, "vital": false}
+{"after_ticks": null, "arrival": 58, "class": "EXTERNAL", "id": "ev-0057", "payload": {}, "text": "human says: read this paragraph back to me", "urgency": 0.513, "vital": false}
+{"after_ticks": 1, "arrival": 60, "class": "TIMER", "id": "ev-0058", "payload": {}, "text": "deferred command fired: (emit slot-123)", "urgency": 0.371, "vital": false}
+{"after_ticks": null, "arrival": 61, "class": "EXTERNAL", "id": "ev-0059", "payload": {}, "text": "human says: is the loop still consistent?", "urgency": 0.002, "vital": false}
+{"after_ticks": null, "arrival": 64, "class": "EXTERNAL", "id": "ev-0060", "payload": {}, "text": "human says: read this paragraph back to me", "urgency": 0.647, "vital": false}
+{"after_ticks": null, "arrival": 67, "class": "EXTERNAL", "id": "ev-0062", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.116, "vital": false}
+{"after_ticks": null, "arrival": 68, "class": "EXTERNAL", "id": "ev-0063", "payload": {}, "text": "environment: a new document appeared", "urgency": 0.89, "vital": false}
+{"after_ticks": null, "arrival": 70, "class": "EXTERNAL", "id": "ev-0064", "payload": {}, "text": "environment: a probe answered late", "urgency": 0.122, "vital": false}
+{"after_ticks": null, "arrival": 72, "class": "EXTERNAL", "id": "ev-0065", "payload": {}, "text": "human says: read this paragraph back to me", "urgency": 0.153, "vital": false}
+{"after_ticks": null, "arrival": 72, "class": "EXTERNAL", "id": "ev-0066", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.71, "vital": false}
+{"after_ticks": null, "arrival": 73, "class": "ALARM", "id": "ev-0067", "payload": {"threshold": "proof_backlog", "value": 0.775}, "text": "telemetry: cadence collapsed to the floor for ten ticks", "urgency": 0.845, "vital": false}
+{"after_ticks": null, "arrival": 76, "class": "EXTERNAL", "id": "ev-0068", "payload": {}, "text": "human says: stop at the next boundary", "urgency": 0.838, "vital": false}
+{"after_ticks": null, "arrival": 77, "class": "EXTERNAL", "id": "ev-0069", "payload": {}, "text": "human says: show me the last proof", "urgency": 0.692, "vital": false}
+{"after_ticks": null, "arrival": 78, "class": "EXTERNAL", "id": "ev-0070", "payload": {}, "text": "human says: keep going", "urgency": 0.232, "vital": false}
+{"after_ticks": null, "arrival": 78, "class": "ALARM", "id": "ev-0071", "payload": {"threshold": "proof_backlog", "value": 0.987}, "text": "divergence: emission diversity fell under the floor", "urgency": 0.215, "vital": false}
+{"after_ticks": null, "arrival": 81, "class": "EXTERNAL", "id": "ev-0072", "payload": {}, "text": "human says: rename the session", "urgency": 0.267, "vital": false}
+{"after_ticks": 5, "arrival": 81, "class": "TIMER", "id": "ev-0073", "payload": {}, "text": "deferred command fired: (emit slot-23)", "urgency": 0.323, "vital": false}
+{"after_ticks": null, "arrival": 82, "class": "ALARM", "id": "ev-0074", "payload": {"threshold": "proof_backlog", "value": 0.933}, "text": "telemetry: cadence collapsed to the floor for ten ticks", "urgency": 0.476, "vital": false}
+{"after_ticks": null, "arrival": 83, "class": "EXTERNAL", "id": "ev-0075", "payload": {}, "text": "human says: keep going", "urgency": 0.318, "vital": false}
+{"after_ticks": null, "arrival": 86, "class": "ALARM", "id": "ev-0076", "payload": {"threshold": "proof_backlog", "value": 0.63}, "text": "telemetry: cadence collapsed to the floor for ten ticks", "urgency": 0.594, "vital": false}
+{"after_ticks": null, "arrival": 86, "class": "EXTERNAL", "id": "ev-0077", "payload": {}, "text": "environment: the network went away", "urgency": 0.04, "vital": false}
+{"after_ticks": null, "arrival": 87, "class": "ALARM", "id": "ev-0078", "payload": {"threshold": "proof_backlog", "value": 0.803}, "text": "telemetry: the table hit rate fell under the session's own median", "urgency": 0.482, "vital": false}
+{"after_ticks": 1, "arrival": 90, "class": "TIMER", "id": "ev-0079", "payload": {}, "text": "deferred command fired: (emit slot-118)", "urgency": 0.265, "vital": false}
+{"after_ticks": null, "arrival": 90, "class": "EXTERNAL", "id": "ev-0080", "payload": {}, "text": "human says: keep going", "urgency": 0.825, "vital": false}
+{"after_ticks": 3, "arrival": 91, "class": "TIMER", "id": "ev-0081", "payload": {}, "text": "deferred command fired: (emit slot-95)", "urgency": 0.336, "vital": false}
+{"after_ticks": null, "arrival": 93, "class": "EXTERNAL", "id": "ev-0082", "payload": {}, "text": "human says: stop at the next boundary", "urgency": 0.641, "vital": false}
+{"after_ticks": null, "arrival": 96, "class": "EXTERNAL", "id": "ev-0083", "payload": {}, "text": "environment: a seat went idle", "urgency": 0.817, "vital": false}
+{"after_ticks": null, "arrival": 98, "class": "EXTERNAL", "id": "ev-0084", "payload": {}, "text": "human says: stop at the next boundary", "urgency": 0.095, "vital": false}
+{"after_ticks": null, "arrival": 99, "class": "EXTERNAL", "id": "ev-0085", "payload": {}, "text": "human says: rename the session", "urgency": 0.751, "vital": false}
+{"after_ticks": 5, "arrival": 100, "class": "TIMER", "id": "ev-0086", "payload": {}, "text": "deferred command fired: (emit slot-108)", "urgency": 0.82, "vital": false}
+{"after_ticks": null, "arrival": 100, "class": "EXTERNAL", "id": "ev-0087", "payload": {}, "text": "human says: stop at the next boundary", "urgency": 0.468, "vital": false}
+{"after_ticks": null, "arrival": 101, "class": "ALARM", "id": "ev-0088", "payload": {"threshold": "proof_backlog", "value": 0.775}, "text": "divergence: memory store decayed more slots than the session wrote", "urgency": 0.457, "vital": false}
+{"after_ticks": null, "arrival": 104, "class": "EXTERNAL", "id": "ev-0089", "payload": {}, "text": "environment: the network went away", "urgency": 0.159, "vital": false}
+{"after_ticks": null, "arrival": 106, "class": "EXTERNAL", "id": "ev-0090", "payload": {}, "text": "environment: the network went away", "urgency": 0.664, "vital": false}
+{"after_ticks": null, "arrival": 108, "class": "EXTERNAL", "id": "ev-0091", "payload": {}, "text": "human says: read this paragraph back to me", "urgency": 0.62, "vital": false}
+{"after_ticks": null, "arrival": 108, "class": "ALARM", "id": "ev-0092", "payload": {"threshold": "proof_backlog", "value": 0.847}, "text": "divergence: memory store decayed more slots than the session wrote", "urgency": 0.888, "vital": false}
+{"after_ticks": null, "arrival": 109, "class": "EXTERNAL", "id": "ev-0093", "payload": {}, "text": "human says: is the loop still consistent?", "urgency": 0.785, "vital": false}
+{"after_ticks": null, "arrival": 110, "class": "ALARM", "id": "ev-0094", "payload": {"threshold": "proof_backlog", "value": 0.791}, "text": "divergence: memory store decayed more slots than the session wrote", "urgency": 0.577, "vital": false}
+{"after_ticks": null, "arrival": 110, "class": "EXTERNAL", "id": "ev-0095", "payload": {}, "text": "environment: a new document appeared", "urgency": 0.226, "vital": false}
+{"after_ticks": null, "arrival": 111, "class": "EXTERNAL", "id": "ev-0096", "payload": {}, "text": "environment: a seat went idle", "urgency": 0.461, "vital": false}
+{"after_ticks": 5, "arrival": 111, "class": "TIMER", "id": "ev-0097", "payload": {}, "text": "deferred command fired: (emit slot-9)", "urgency": 0.694, "vital": false}
+{"after_ticks": null, "arrival": 112, "class": "ALARM", "id": "ev-0098", "payload": {"threshold": "proof_backlog", "value": 0.846}, "text": "telemetry: the table hit rate fell under the session's own median", "urgency": 0.785, "vital": false}
+{"after_ticks": null, "arrival": 114, "class": "ALARM", "id": "ev-0099", "payload": {"threshold": "proof_backlog", "value": 0.638}, "text": "divergence: proof backlog above the watermark", "urgency": 0.002, "vital": false}
+{"after_ticks": null, "arrival": 115, "class": "EXTERNAL", "id": "ev-0100", "payload": {}, "text": "environment: a file changed under the workspace", "urgency": 0.1, "vital": false}
+{"after_ticks": null, "arrival": 116, "class": "ALARM", "id": "ev-0101", "payload": {"threshold": "proof_backlog", "value": 0.938}, "text": "divergence: memory store decayed more slots than the session wrote", "urgency": 0.245, "vital": false}
+{"after_ticks": 3, "arrival": 117, "class": "TIMER", "id": "ev-0102", "payload": {}, "text": "deferred command fired: (emit slot-63)", "urgency": 0.168, "vital": false}
+{"after_ticks": null, "arrival": 117, "class": "EXTERNAL", "id": "ev-0103", "payload": {}, "text": "human says: is the loop still consistent?", "urgency": 0.897, "vital": false}
+{"after_ticks": null, "arrival": 117, "class": "EXTERNAL", "id": "ev-0104", "payload": {}, "text": "human says: show me the last proof", "urgency": 0.318, "vital": false}
+{"after_ticks": null, "arrival": 117, "class": "ALARM", "id": "ev-0105", "payload": {"threshold": "proof_backlog", "value": 0.665}, "text": "divergence: proof backlog above the watermark", "urgency": 0.75, "vital": false}
+{"after_ticks": null, "arrival": 117, "class": "EXTERNAL", "id": "ev-0106", "payload": {}, "text": "environment: the network went away", "urgency": 0.516, "vital": false}
+{"after_ticks": null, "arrival": 118, "class": "EXTERNAL", "id": "ev-0107", "payload": {}, "text": "environment: the network went away", "urgency": 0.078, "vital": false}
+{"after_ticks": null, "arrival": 119, "class": "EXTERNAL", "id": "ev-0108", "payload": {}, "text": "human says: stop at the next boundary", "urgency": 0.448, "vital": false}
+{"after_ticks": null, "arrival": 122, "class": "EXTERNAL", "id": "ev-0109", "payload": {}, "text": "environment: a file changed under the workspace", "urgency": 0.547, "vital": false}
+{"after_ticks": null, "arrival": 123, "class": "EXTERNAL", "id": "ev-0110", "payload": {}, "text": "human says: read this paragraph back to me", "urgency": 0.391, "vital": false}
+{"after_ticks": 8, "arrival": 124, "class": "TIMER", "id": "ev-0111", "payload": {}, "text": "deferred command fired: (emit slot-4)", "urgency": 0.854, "vital": false}
+{"after_ticks": null, "arrival": 127, "class": "EXTERNAL", "id": "ev-0112", "payload": {}, "text": "environment: the network went away", "urgency": 0.75, "vital": false}
+{"after_ticks": null, "arrival": 127, "class": "EXTERNAL", "id": "ev-0113", "payload": {}, "text": "environment: the network went away", "urgency": 0.054, "vital": false}
+{"after_ticks": null, "arrival": 128, "class": "EXTERNAL", "id": "ev-0114", "payload": {}, "text": "human says: is the loop still consistent?", "urgency": 0.419, "vital": false}
+{"after_ticks": null, "arrival": 130, "class": "EXTERNAL", "id": "ev-0115", "payload": {}, "text": "environment: a new document appeared", "urgency": 0.565, "vital": false}
+{"after_ticks": null, "arrival": 130, "class": "ALARM", "id": "ev-0116", "payload": {"threshold": "proof_backlog", "value": 0.637}, "text": "divergence: emission diversity fell under the floor", "urgency": 0.541, "vital": false}
+{"after_ticks": null, "arrival": 131, "class": "EXTERNAL", "id": "ev-0117", "payload": {}, "text": "human says: rename the session", "urgency": 0.276, "vital": false}
+{"after_ticks": null, "arrival": 131, "class": "EXTERNAL", "id": "ev-0118", "payload": {}, "text": "human says: keep going", "urgency": 0.516, "vital": false}
+{"after_ticks": null, "arrival": 132, "class": "EXTERNAL", "id": "ev-0119", "payload": {}, "text": "human says: keep going", "urgency": 0.581, "vital": false}
+{"after_ticks": null, "arrival": 132, "class": "EXTERNAL", "id": "ev-0120", "payload": {}, "text": "human says: keep going", "urgency": 0.447, "vital": false}
+{"after_ticks": null, "arrival": 132, "class": "EXTERNAL", "id": "ev-0121", "payload": {}, "text": "human says: keep going", "urgency": 0.606, "vital": false}
+{"after_ticks": null, "arrival": 132, "class": "EXTERNAL", "id": "ev-0122", "payload": {}, "text": "human says: read this paragraph back to me", "urgency": 0.687, "vital": false}
+{"after_ticks": null, "arrival": 135, "class": "ALARM", "id": "ev-0123", "payload": {"threshold": "proof_backlog", "value": 0.666}, "text": "telemetry: the table hit rate fell under the session's own median", "urgency": 0.709, "vital": false}
+{"after_ticks": 1, "arrival": 135, "class": "TIMER", "id": "ev-0124", "payload": {}, "text": "deferred command fired: (emit slot-106)", "urgency": 0.389, "vital": false}
+{"after_ticks": null, "arrival": 135, "class": "EXTERNAL", "id": "ev-0125", "payload": {}, "text": "human says: stop at the next boundary", "urgency": 0.172, "vital": false}
+{"after_ticks": null, "arrival": 138, "class": "ALARM", "id": "ev-0126", "payload": {"threshold": "proof_backlog", "value": 0.619}, "text": "divergence: proof backlog above the watermark", "urgency": 0.642, "vital": false}
+{"after_ticks": null, "arrival": 139, "class": "EXTERNAL", "id": "ev-0127", "payload": {}, "text": "human says: stop at the next boundary", "urgency": 0.247, "vital": false}
+{"after_ticks": null, "arrival": 140, "class": "EXTERNAL", "id": "ev-0128", "payload": {}, "text": "environment: a probe answered late", "urgency": 0.78, "vital": false}
+{"after_ticks": null, "arrival": 141, "class": "EXTERNAL", "id": "ev-0129", "payload": {}, "text": "human says: show me the last proof", "urgency": 0.718, "vital": false}
+{"after_ticks": 5, "arrival": 142, "class": "TIMER", "id": "ev-0130", "payload": {}, "text": "deferred command fired: (emit slot-33)", "urgency": 0.697, "vital": false}
+{"after_ticks": null, "arrival": 142, "class": "EXTERNAL", "id": "ev-0131", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.109, "vital": false}
+{"after_ticks": null, "arrival": 142, "class": "EXTERNAL", "id": "ev-0132", "payload": {}, "text": "environment: a new document appeared", "urgency": 0.407, "vital": false}
+{"after_ticks": null, "arrival": 144, "class": "ALARM", "id": "ev-0133", "payload": {"threshold": "proof_backlog", "value": 0.788}, "text": "telemetry: cadence collapsed to the floor for ten ticks", "urgency": 0.381, "vital": false}
+{"after_ticks": null, "arrival": 146, "class": "EXTERNAL", "id": "ev-0134", "payload": {}, "text": "human says: keep going", "urgency": 0.358, "vital": false}
+{"after_ticks": null, "arrival": 147, "class": "EXTERNAL", "id": "ev-0135", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.755, "vital": false}
+{"after_ticks": null, "arrival": 147, "class": "EXTERNAL", "id": "ev-0136", "payload": {}, "text": "human says: keep going", "urgency": 0.614, "vital": false}
+{"after_ticks": null, "arrival": 147, "class": "EXTERNAL", "id": "ev-0137", "payload": {}, "text": "environment: the network went away", "urgency": 0.015, "vital": false}
+{"after_ticks": null, "arrival": 149, "class": "ALARM", "id": "ev-0138", "payload": {"threshold": "proof_backlog", "value": 0.741}, "text": "divergence: memory store decayed more slots than the session wrote", "urgency": 0.469, "vital": false}
+{"after_ticks": null, "arrival": 149, "class": "ALARM", "id": "ev-0139", "payload": {"threshold": "proof_backlog", "value": 0.668}, "text": "divergence: emission diversity fell under the floor", "urgency": 0.755, "vital": false}
+{"after_ticks": null, "arrival": 150, "class": "EXTERNAL", "id": "ev-0140", "payload": {}, "text": "environment: the network went away", "urgency": 0.494, "vital": false}
+{"after_ticks": null, "arrival": 151, "class": "EXTERNAL", "id": "ev-0141", "payload": {}, "text": "environment: the network went away", "urgency": 0.495, "vital": false}
+{"after_ticks": null, "arrival": 152, "class": "EXTERNAL", "id": "ev-0142", "payload": {}, "text": "human says: rename the session", "urgency": 0.12, "vital": false}
+{"after_ticks": null, "arrival": 155, "class": "ALARM", "id": "ev-0143", "payload": {"threshold": "proof_backlog", "value": 0.885}, "text": "telemetry: cadence collapsed to the floor for ten ticks", "urgency": 0.567, "vital": false}
+{"after_ticks": null, "arrival": 156, "class": "EXTERNAL", "id": "ev-0144", "payload": {}, "text": "environment: a file changed under the workspace", "urgency": 0.653, "vital": false}
+{"after_ticks": null, "arrival": 157, "class": "EXTERNAL", "id": "ev-0145", "payload": {}, "text": "human says: is the loop still consistent?", "urgency": 0.165, "vital": false}
+{"after_ticks": null, "arrival": 158, "class": "EXTERNAL", "id": "ev-0146", "payload": {}, "text": "human says: read this paragraph back to me", "urgency": 0.131, "vital": false}
+{"after_ticks": null, "arrival": 158, "class": "HOST", "id": "ev-0147", "payload": {}, "text": "host: shutdown", "urgency": 0.024, "vital": false}
+{"after_ticks": null, "arrival": 160, "class": "EXTERNAL", "id": "ev-0148", "payload": {}, "text": "environment: the network went away", "urgency": 0.867, "vital": false}
+{"after_ticks": null, "arrival": 161, "class": "EXTERNAL", "id": "ev-0149", "payload": {}, "text": "human says: keep going", "urgency": 0.632, "vital": false}
+{"after_ticks": null, "arrival": 162, "class": "EXTERNAL", "id": "ev-0150", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.075, "vital": false}
+{"after_ticks": null, "arrival": 164, "class": "EXTERNAL", "id": "ev-0151", "payload": {}, "text": "environment: the network went away", "urgency": 0.806, "vital": false}
+{"after_ticks": 8, "arrival": 165, "class": "TIMER", "id": "ev-0152", "payload": {}, "text": "deferred command fired: (emit slot-38)", "urgency": 0.712, "vital": false}
+{"after_ticks": null, "arrival": 165, "class": "ALARM", "id": "ev-0153", "payload": {"threshold": "proof_backlog", "value": 0.941}, "text": "divergence: proof backlog above the watermark", "urgency": 0.798, "vital": false}
+{"after_ticks": null, "arrival": 166, "class": "EXTERNAL", "id": "ev-0154", "payload": {}, "text": "environment: a seat went idle", "urgency": 0.717, "vital": false}
+{"after_ticks": null, "arrival": 167, "class": "HOST", "id": "ev-0155", "payload": {}, "text": "host: orchestrator restarting the session", "urgency": 0.333, "vital": false}
+{"after_ticks": null, "arrival": 167, "class": "EXTERNAL", "id": "ev-0156", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.865, "vital": false}
+{"after_ticks": null, "arrival": 168, "class": "EXTERNAL", "id": "ev-0157", "payload": {}, "text": "human says: stop at the next boundary", "urgency": 0.701, "vital": false}
+{"after_ticks": null, "arrival": 169, "class": "EXTERNAL", "id": "ev-0158", "payload": {}, "text": "environment: a seat went idle", "urgency": 0.651, "vital": false}
+{"after_ticks": null, "arrival": 169, "class": "EXTERNAL", "id": "ev-0159", "payload": {}, "text": "human says: is the loop still consistent?", "urgency": 0.696, "vital": false}
+{"after_ticks": null, "arrival": 170, "class": "EXTERNAL", "id": "ev-0160", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.754, "vital": false}
+{"after_ticks": null, "arrival": 171, "class": "ALARM", "id": "ev-0161", "payload": {"threshold": "proof_backlog", "value": 0.823}, "text": "divergence: emission diversity fell under the floor", "urgency": 0.598, "vital": false}
+{"after_ticks": null, "arrival": 174, "class": "EXTERNAL", "id": "ev-0162", "payload": {}, "text": "human says: keep going", "urgency": 0.401, "vital": false}
+{"after_ticks": null, "arrival": 177, "class": "EXTERNAL", "id": "ev-0163", "payload": {}, "text": "environment: a seat went idle", "urgency": 0.746, "vital": false}
+{"after_ticks": null, "arrival": 178, "class": "EXTERNAL", "id": "ev-0164", "payload": {}, "text": "environment: a file changed under the workspace", "urgency": 0.526, "vital": false}
+{"after_ticks": null, "arrival": 180, "class": "ALARM", "id": "ev-0165", "payload": {"threshold": "proof_backlog", "value": 0.689}, "text": "telemetry: cadence collapsed to the floor for ten ticks", "urgency": 0.748, "vital": false}
+{"after_ticks": null, "arrival": 181, "class": "ALARM", "id": "ev-0166", "payload": {"threshold": "proof_backlog", "value": 0.653}, "text": "divergence: emission diversity fell under the floor", "urgency": 0.041, "vital": false}
+{"after_ticks": null, "arrival": 181, "class": "ALARM", "id": "ev-0167", "payload": {"threshold": "proof_backlog", "value": 0.843}, "text": "divergence: proof backlog above the watermark", "urgency": 0.553, "vital": false}
+{"after_ticks": null, "arrival": 182, "class": "EXTERNAL", "id": "ev-0168", "payload": {}, "text": "human says: show me the last proof", "urgency": 0.381, "vital": false}
+{"after_ticks": null, "arrival": 183, "class": "ALARM", "id": "ev-0169", "payload": {"threshold": "proof_backlog", "value": 0.903}, "text": "divergence: proof backlog above the watermark", "urgency": 0.749, "vital": false}
+{"after_ticks": null, "arrival": 185, "class": "EXTERNAL", "id": "ev-0170", "payload": {}, "text": "human says: is the loop still consistent?", "urgency": 0.262, "vital": false}
+{"after_ticks": null, "arrival": 185, "class": "ALARM", "id": "ev-0171", "payload": {"threshold": "proof_backlog", "value": 0.963}, "text": "divergence: proof backlog above the watermark", "urgency": 0.015, "vital": false}
+{"after_ticks": null, "arrival": 186, "class": "EXTERNAL", "id": "ev-0172", "payload": {}, "text": "human says: stop at the next boundary", "urgency": 0.866, "vital": false}
+{"after_ticks": null, "arrival": 187, "class": "ALARM", "id": "ev-0173", "payload": {"threshold": "proof_backlog", "value": 0.658}, "text": "telemetry: cadence collapsed to the floor for ten ticks", "urgency": 0.063, "vital": false}
+{"after_ticks": null, "arrival": 188, "class": "EXTERNAL", "id": "ev-0174", "payload": {}, "text": "human says: keep going", "urgency": 0.871, "vital": false}
+{"after_ticks": null, "arrival": 190, "class": "EXTERNAL", "id": "ev-0175", "payload": {}, "text": "environment: the network went away", "urgency": 0.485, "vital": false}
+{"after_ticks": null, "arrival": 190, "class": "ALARM", "id": "ev-0176", "payload": {"threshold": "proof_backlog", "value": 0.739}, "text": "telemetry: the table hit rate fell under the session's own median", "urgency": 0.693, "vital": false}
+{"after_ticks": null, "arrival": 191, "class": "HOST", "id": "ev-0177", "payload": {}, "text": "host: orchestrator restarting the session", "urgency": 0.485, "vital": false}
+{"after_ticks": null, "arrival": 191, "class": "EXTERNAL", "id": "ev-0178", "payload": {}, "text": "human says: rename the session", "urgency": 0.765, "vital": false}
+{"after_ticks": null, "arrival": 192, "class": "ALARM", "id": "ev-0179", "payload": {"threshold": "proof_backlog", "value": 0.865}, "text": "divergence: memory store decayed more slots than the session wrote", "urgency": 0.027, "vital": false}
+{"after_ticks": 1, "arrival": 194, "class": "TIMER", "id": "ev-0180", "payload": {}, "text": "deferred command fired: (emit slot-80)", "urgency": 0.9, "vital": false}
+{"after_ticks": 3, "arrival": 194, "class": "TIMER", "id": "ev-0181", "payload": {}, "text": "deferred command fired: (emit slot-33)", "urgency": 0.646, "vital": false}
+{"after_ticks": null, "arrival": 194, "class": "EXTERNAL", "id": "ev-0182", "payload": {}, "text": "human says: keep going", "urgency": 0.046, "vital": false}
+{"after_ticks": null, "arrival": 195, "class": "ALARM", "id": "ev-0183", "payload": {"threshold": "proof_backlog", "value": 0.787}, "text": "divergence: proof backlog above the watermark", "urgency": 0.101, "vital": false}
+{"after_ticks": null, "arrival": 196, "class": "ALARM", "id": "ev-0184", "payload": {"threshold": "proof_backlog", "value": 0.766}, "text": "divergence: memory store decayed more slots than the session wrote", "urgency": 0.804, "vital": false}
+{"after_ticks": null, "arrival": 196, "class": "ALARM", "id": "ev-0185", "payload": {"threshold": "proof_backlog", "value": 0.67}, "text": "telemetry: the table hit rate fell under the session's own median", "urgency": 0.215, "vital": false}
+{"after_ticks": null, "arrival": 197, "class": "EXTERNAL", "id": "ev-0186", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.829, "vital": false}
+{"after_ticks": 3, "arrival": 197, "class": "TIMER", "id": "ev-0187", "payload": {}, "text": "deferred command fired: (emit slot-77)", "urgency": 0.163, "vital": false}
+{"after_ticks": null, "arrival": 200, "class": "EXTERNAL", "id": "ev-0188", "payload": {}, "text": "environment: the clock jumped forward", "urgency": 0.05, "vital": false}
+{"after_ticks": null, "arrival": 202, "class": "EXTERNAL", "id": "ev-0189", "payload": {}, "text": "human says: rename the session", "urgency": 0.045, "vital": false}
+{"after_ticks": null, "arrival": 203, "class": "EXTERNAL", "id": "ev-0190", "payload": {}, "text": "human says: show me the last proof", "urgency": 0.516, "vital": false}
+{"after_ticks": null, "arrival": 203, "class": "EXTERNAL", "id": "ev-0191", "payload": {}, "text": "environment: a seat went idle", "urgency": 0.759, "vital": false}
+{"after_ticks": null, "arrival": 204, "class": "EXTERNAL", "id": "ev-0192", "payload": {}, "text": "human says: is the loop still consistent?", "urgency": 0.41, "vital": false}
+{"after_ticks": null, "arrival": 204, "class": "HOST", "id": "ev-0193", "payload": {}, "text": "host: shutdown", "urgency": 0.644, "vital": false}
+{"after_ticks": null, "arrival": 205, "class": "ALARM", "id": "ev-0194", "payload": {"threshold": "proof_backlog", "value": 0.945}, "text": "telemetry: cadence collapsed to the floor for ten ticks", "urgency": 0.564, "vital": false}
+{"after_ticks": null, "arrival": 207, "class": "EXTERNAL", "id": "ev-0195", "payload": {}, "text": "environment: a file changed under the workspace", "urgency": 0.309, "vital": false}
+{"after_ticks": null, "arrival": 207, "class": "EXTERNAL", "id": "ev-0196", "payload": {}, "text": "human says: stop at the next boundary", "urgency": 0.273, "vital": false}
+{"after_ticks": null, "arrival": 210, "class": "EXTERNAL", "id": "ev-0197", "payload": {}, "text": "environment: a new document appeared", "urgency": 0.416, "vital": false}
+{"after_ticks": null, "arrival": 211, "class": "EXTERNAL", "id": "ev-0198", "payload": {}, "text": "human says: is the loop still consistent?", "urgency": 0.296, "vital": false}
+{"after_ticks": null, "arrival": 212, "class": "ALARM", "id": "ev-0199", "payload": {"threshold": "proof_backlog", "value": 0.958}, "text": "telemetry: cadence collapsed to the floor for ten ticks", "urgency": 0.34, "vital": false}
+{"after_ticks": null, "arrival": 213, "class": "EXTERNAL", "id": "ev-0200", "payload": {}, "text": "human says: rename the session", "urgency": 0.329, "vital": false}

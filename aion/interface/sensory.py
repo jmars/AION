@@ -36,6 +36,7 @@ __all__ = [
     "SensoryError",
     "SensoryEncoder",
     "Stimulus",
+    "combine",
     "encode",
     "text_of",
 ]
@@ -94,6 +95,10 @@ class Stimulus:
     vector: tuple[float, ...]
     text: str
     passthrough: Any = None
+    #: The ids of the objects this stimulus was built from: one for a single
+    #: object, EVERY member of a burst (a thalamic burst is one stimulus and its
+    #: provenance is not allowed to lie about how many things it carries).
+    parents: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if len(self.vector) != STIMULUS_DIM:
@@ -189,3 +194,37 @@ def encode(obj: Any, *, dim: int = STIMULUS_DIM) -> Stimulus:
     """Module-level convenience: one object, one stimulus."""
 
     return SensoryEncoder(dim).encode(obj)
+
+
+def combine(
+    stimuli: Sequence[Stimulus],
+    *,
+    passthrough: Any = None,
+    parents: tuple[str, ...] | None = None,
+) -> Stimulus:
+    """A BURST, as one stimulus: the component-wise mean of its members.
+
+    The channel carries one vector per tick, so several events that arrive
+    together cross as one stimulus rather than being forwarded one by one. The
+    mean is a legitimate point of the same space (every component is already in
+    the encoder's clamp), and the burst's provenance is explicit: ``parents``
+    defaults to every member's ``text`` so nothing is silently dropped.
+    """
+
+    if not stimuli:
+        raise SensoryError("a burst needs at least one stimulus")
+    count = float(len(stimuli))
+    vector = tuple(
+        round(
+            min(
+                STIMULUS_CLAMP,
+                max(-STIMULUS_CLAMP, sum(item.vector[index] for item in stimuli) / count),
+            ),
+            9,
+        )
+        for index in range(STIMULUS_DIM)
+    )
+    text = " || ".join(item.text for item in stimuli)
+    if parents is None:
+        parents = tuple(item.text for item in stimuli)
+    return Stimulus(vector=vector, text=text, passthrough=passthrough, parents=parents)

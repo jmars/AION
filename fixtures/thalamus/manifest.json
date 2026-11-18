@@ -1,0 +1,14 @@
+{
+  "classes": {
+    "ALARM": 48,
+    "EXTERNAL": 124,
+    "HOST": 10,
+    "TIMER": 18
+  },
+  "count": 200,
+  "generator": "fixtures/thalamus/generate.py",
+  "seed": 20261118,
+  "sha256": "0c870bccfc3d75a20f10358c7b198027bba86cc75400cfdf8955836a1a60860a",
+  "span_ticks": 213,
+  "vital": 2
+}

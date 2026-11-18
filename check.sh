@@ -7,6 +7,8 @@
 #   Phase 2  CEN translation loop over tabled Prolog, residue == 0 per reduction
 #   Phase 3  calibrated Judge + Neural ODE regulator (ECE, phase plane, stiffness)
 #   Phase 4  end-to-end: wake -> sleep -> wake, free energy, G1-G4, M1-M7
+#   Phase 4  thalamus: the event/attention layer (latency, ordering, arousal,
+#            timers, alarms, the vital class, topology + residue unchanged)
 #
 # Exit status: nonzero on the FIRST failing gate. Nothing is skipped to make the
 # run look green, and nothing here needs the network, a model endpoint, a
@@ -84,6 +86,11 @@ else
 fi
 
 AION_E2E_SKIP_CHAIN=1 gate "Phase 4 end-to-end" scripts/check-e2e.sh
+
+# THE THALAMUS GATE IS UNCONDITIONAL AND LAST, on purpose: it re-runs the stub
+# loop's golden hash (the topology claim) and then asserts the event/attention
+# layer's own eight claims. Seconds, and it depends on everything above it.
+gate "Phase 4 thalamus"       scripts/check-thalamus.sh
 
 end=$(date +%s)
 echo

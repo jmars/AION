@@ -102,7 +102,8 @@ model endpoint, no container, no GPU, no download.
 | `bash aion/scripts/check-memory.sh` | SWI tabling-invalidation semantics **measured** (tier 3: any mutation purges); recall@10; reconsolidation rate limits |
 | `bash aion/scripts/check-cen.sh` | the axiom core is immutable (11/11 predicates refuse a write); translation coverage/correctness on ≥200 goldens; **residue == 0 after every reduction**, with a deliberate leak proving the check has teeth |
 | `bash aion/scripts/check-regulator.sh` | Venn-Abers ECE ≤ 0.05 per output; the phase plane's monotonicity and veto split; 100k adversarial ticks with zero NaN; tick latency |
-| **`bash aion/scripts/check-e2e.sh`** | **the ONE command**: chains all five gates above, then wake → sleep → wake, the free-energy trend, G1–G4, M1–M7 |
+| `bash aion/scripts/check-thalamus.sh` | the event/attention layer: interrupt latency over a seeded corpus (P50/P99), salience ordering over random corpora, arousal scaling, TIMER exactness, ALARM wiring, the vital class OFF and ON, and topology + residue unchanged (it re-runs the golden hash and the loop's edge set) |
+| **`bash aion/scripts/check-e2e.sh`** | chains the five gates above it, then wake → sleep → wake, the free-energy trend, G1–G4, M1–M7 — **the Phase-4 pass; it does NOT run the thalamus or shen gates** |
 | `bash aion/scripts/check-shen.sh` | **the live insertion guard**: builds the pinned shen-scheme fork from the committed patch series (first run only; ~6-12 min), then T1–T8 — Shen boots with the patch, a banned primitive is refused AT DEFUN TIME, a clean definition installs and runs through the host bridge, host primitives are absent from the agent namespace, the klambda corpus gets identical verdicts through the live host (13/13 + 21/21), the two namespaces coexist, and a NON-defun form through the door is refused at the seam instead of being host-evaluated. **Conditional** in `check.sh` (see below) |
 | `bash aion/check.sh` | the lane door: every gate in dependency order, nonzero on the first failure |
 
@@ -228,6 +229,52 @@ whitelist now spells them `n->string`/`string->n` (upstream KLambda's own
 names), which the compiler translates inline — so those two are working calls
 and the agent namespace has them.
 
+## The synthetic thalamus — the event/attention layer
+
+The world was a fixed-cadence tick machine: nothing interrupted it, prioritised
+an arrival or scheduled a future one. `aion/interface/thalamus.py` adds exactly
+those three things as ONE bus-native relay — no new actuator, **no new channel,
+no new node, no new payload kind** — and two decisions are binding:
+
+* **request-only arousal.** The thalamus proposes a salience, a
+  `shorten_tau_to` request and the stimulus to inject. The ODE still owns
+  admission and cadence, the Jev still owns routing, and `tau_ms` is *never*
+  written here: the gate asserts that the tick's `tau_ms` is exactly
+  `cadence_ms(previous load, safety)`, i.e. the gate's own map with no thalamic
+  term in it. What actually shortens the next tick is the ODE admitting the
+  salient stimulus through that same map.
+* **the vital class.** `VITAL` is a **marker, not a source**: `EXTERNAL` (explicit
+  human input) or `HOST` with a `stop_condition` payload, and nothing else, behind
+  `AION_THALAMUS_VITAL` (default **OFF**). OFF: a vital event during sleep queues
+  at top salience (1.0), the sleep mask **holds** — the bus refuses the crossing,
+  the event is not lost, and it is the first thing drained after wake. ON: the
+  component's `sleep_window` **may** end early, with the cycle's maintenance still
+  running (`maintenance_required` is always true: the wake shortens the quiet,
+  not the jobs). **Scope, stated so it cannot be read bigger than it is:** the
+  early wake and the `TIMER`/`ALARM` intakes are capabilities of the **component
+  and its gate** (which drives them by calling the helpers directly) —
+  `World.tick`/`World.sleep` wire only `bind`, `pump` and `read_arousal`, so a
+  wired world never consults `wake_decision` and setting the flag changes nothing
+  in the live loop. Wiring the intakes and the early wake into the world is the
+  recorded next step, not a shipped behavior.
+
+| the pieces | what it is |
+| --- | --- |
+| event classes | `EXTERNAL` (sensory payloads), `TIMER` (a deferred Cmd — `(defer-to-tick T)` / `(after-ticks N)` is **data the host interprets**, the missing TEA `Cmd` piece), `ALARM` (the telemetry log's own `ticks` table, two documented bounds), `HOST`, and the vital marker |
+| salience | `clip01(class weight + 0.25·novelty + 0.20·urgency)`; novelty is `1 − max cosine` against the last 64 seen events through the **same embedder seam** the DMN path uses; a vital marker takes 1.0 by construction |
+| dequeue order | higher salience first, then the vital marker, then arrival — asserted over random corpora and many seeds, and preserved across a masked requeue |
+| arousal | `1 − exp(−|h| / 1.0)`, **read off the ODE's own state** at the tick boundary: bounded in [0,1], 0 at rest, monotone, 0 on a poisoned state |
+| drain depth | `1 + floor(3·arousal)` events per tick, coalesced into ONE stimulus (one `SENSORY → ODE` envelope per tick, its provenance naming every member) — so a higher arousal readout drains the same corpus strictly faster |
+| latency | seeded 200-event corpus: P50 0 ticks, P99 1 tick at the operating point (drain 2–3); at drain 1 the corpus is saturated (~0.94 arrivals/tick) and the tail is backlog, reported with its saturation bound |
+
+Honest limits: the novelty embedder is the CPU stand-in (`hashing_embed`), so
+those numbers are fixture-tier; the queue is unbounded (a starved loop drains
+later, it loses nothing); the two ALARM bounds are chosen from the telemetry
+tables that exist, not tuned; an event whose own payload makes the classifier
+escalate it above `EXTERNAL` is **quarantined at intake** rather than crossing
+under a tag the sleep mask does not check; and nothing here has been measured
+against live seats or under concurrency — that is the real tier.
+
 ## The CPU tier and the real tier
 
 **Runs here (every gate):** the typed bus, the routing guard and its classifier,
@@ -247,6 +294,7 @@ insertion binary. `swipl 10.0.2`, `torch 2.15.0` (CPU), `torchdiffeq 0.2.5`,
 | LoRA regularisation | `SleepCycle._regularise` — a proximal weight-decay step on the CPU heads | L2-SP on pretrained adapters (peft) |
 | Renderer | `aion/interface/renderer.py` renders formal envelopes with templates | Ministral-3-8B-Instruct, T≤0.7 |
 | Shen runtime | `aion/shenhost/bridge.py` + `klambda_subset.md` + `fork_notes.md` (patch series, no vendored copy) | a `tizoc/shen-scheme` fork with the defun hook |
+| thalamus salience + arousal | `aion/interface/thalamus.py`: novelty through `hashing_embed`, two hand-chosen telemetry bounds, the `1+floor(3·arousal)` drain map | the DMN's own embedder, the real telemetry watermarks, a learned arousal→depth map |
 | Prolog solver | SWI tabling (V1) | the Rust linear rewriter / interaction nets (V2) |
 
 Nothing in the real tier is exercised by a gate, and no number in this README
@@ -295,14 +343,15 @@ aion/aion/
   judge/{head,calibration}.py        the calibrated head (Venn-Abers primary)
   regulator/{ode,gate}.py            h ∈ R^64, the ZOH solver, the veto split
   dmn/generator.py                   fixture generator + the vLLM slot
-  interface/{sensory,renderer,workspace}.py   in, out, and the typed blackboard
+  interface/{sensory,thalamus}.py     in, and the event relay in front of it
+  interface/{renderer,workspace}.py   out, and the typed blackboard
   sleep/cycle.py                     mask, prune, replay, promote, decay, reset
   training/{free_energy,train_*,curriculum}.py   F, the loops, the ladder
   sim/world.py                       the stub topology AND the full wiring
   sim/redteam.py                     the adversarial corpus and G1-G4
   telemetry/log.py                   the SQLite per-tick sink
 aion/fixtures/                       committed, seeded, regenerable
-aion/tests/{bus,memory,cen,regulator,lean_guard,e2e,shen}/
+aion/tests/{bus,memory,cen,regulator,lean_guard,e2e,shen,thalamus}/
 aion/scripts/check-*.sh              the gates
 ```
 

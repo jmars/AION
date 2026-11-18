@@ -1,0 +1,845 @@
+"""The synthetic thalamus: a relay, a salience gate, and arousal — request-only.
+
+The world is a fixed-cadence tick machine. Nothing in it interrupts, prioritises
+or schedules: a stimulus arrives when the tick says so and the ODE decides what
+to do with it. The thalamus adds exactly those three things — and nothing else —
+as ONE bus-native component with **no new actuator and no new channel**:
+
+* **a relay** — events are collected from the places they already come from
+  (sensory payloads, deferred effector Cmds, the telemetry log's own tables, host
+  events), scored, queued, and handed to the ODE as a stimulus;
+* **a gate** — a salience queue: ``salience = f(class, novelty, urgency)``, drained
+  in non-increasing order;
+* **arousal** — a bounded scalar READ off the ODE's state at the tick boundary,
+  scaling how deep the queue drains per tick.
+
+Two decisions are binding and this file is written to keep them:
+
+1. **REQUEST-ONLY AROUSAL.** The thalamus proposes: a salience, a
+   ``shorten_tau_to`` request, and the stimulus to inject. The ODE still owns
+   admission and cadence (``aion/regulator/gate.py``), the Jev still owns
+   routing, and the lexicographic veto split is untouched. ``shorten_tau_to`` is
+   carried, clamped to the gate's own ``TAU_MIN_MS`` .. ``TAU_MAX_MS``, and
+   **never written to ``tau_ms``**: this module cannot call the gate, and the gate
+   is not edited for it. What actually shortens the next tick is the ODE
+   *admitting the salient stimulus* through the gate's own map. The gate asserts
+   the non-actuation: the composed decision is bit-identical with and without an
+   attention.
+2. **THE VITAL CLASS.** ``VITAL`` is a **marker, not a source**: it may be set on
+   an ``EXTERNAL`` event (explicit human input) or a ``HOST`` event carrying a
+   ``stop_condition`` payload, and on nothing else. Behind
+   ``AION_THALAMUS_VITAL`` (default **OFF**) the marker changes exactly one thing:
+
+   * flag OFF — a vital event during sleep queues at **top salience** (1.0) and the
+     sleep mask **holds**: the bus refuses its crossing, it is not lost, and it is
+     the first thing the queue drains after wake;
+   * flag ON — the masked sleep *window* may end early (``SleepOutcome.woke_early``,
+     ``maintenance_required`` stays True: the sleep cycle's own jobs still run —
+     the wake request shortens the QUIET, never the maintenance).
+
+The event classes are the brief's: ``EXTERNAL`` (human/environment, from sensory
+payloads), ``TIMER`` (a deferred Cmd — ``(defer-to-tick T)`` / ``(after-ticks N)``
+is DATA the HOST interprets; this is the missing TEA Cmd piece), ``ALARM``
+(internal telemetry thresholds), ``HOST`` (orchestrator/OS events) and the vital
+marker above.
+
+TRANSLATION, NOT FORWARDING. An event crosses into the loop only as an
+``Envelope``: ``build_envelope`` classifies it, the only edge it can take is the
+EXISTING ``sensory`` channel (``SENSORY -> ODE``, ``Kind.SENSORY``), and what
+arrives at the ODE is a stimulus vector ``u_s``. There is no ``SENSORY -> DMN``
+and no ``SENSORY -> CEN`` channel, and the thalamus cannot make one: it does not
+own the channel table, and :class:`~aion.bus.channels.CHANNEL` refuses the edge.
+
+The wiring choice, recorded (the brief allowed two): the **least invasive honest
+one**. The thalamus publishes the sensory envelope itself (it holds the bus, so it
+is a relay and not a decorator), and ``World.tick``'s step 0 uses
+``attention.inject_stimulus`` instead of the seeded DMN line when a burst is
+pending — one publish per tick, in the shape the channel already admits. The
+alternative (a "pending attention" input threaded into the regulator's tick call)
+would have touched ``gate.py``'s decision structure, which is the one thing the
+veto split cannot afford.
+
+Honest limits. The queue is unbounded (a starved loop loses nothing, it just
+drains later); the embedder is the CPU stand-in (``hashing_embed``), so every
+novelty number here is fixture-tier; the ALARM thresholds are two, chosen from the
+telemetry tables that exist today rather than tuned; and an event whose own text
+makes the classifier escalate it above ``EXTERNAL`` is **quarantined at intake** —
+refusing it is what keeps the sleep mask binding, because the mask keys on the
+tag.
+"""
+
+from __future__ import annotations
+
+import heapq
+import math
+import os
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Any, Callable, Mapping, Sequence
+
+from ..bus.bus import Bus, BusRefusal
+from ..bus.envelope import Envelope, GuardTag, Kind, Node, parse_sexpr
+from ..guard.tags import build_envelope, classify
+from ..memory.search import EMBED_DIM, hashing_embed
+from .sensory import SensoryEncoder, Stimulus, combine, text_of
+
+__all__ = [
+    "Admission",
+    "ALARM_BOUNDS",
+    "AROUSAL_SCALE",
+    "CLASS_WEIGHT",
+    "DRAIN_SPAN",
+    "Event",
+    "EventClass",
+    "NOVELTY_WINDOW",
+    "SleepOutcome",
+    "Thalamus",
+    "ThalamusAttention",
+    "ThalamusError",
+    "URGENCY_PRIOR",
+    "VITAL_ENV",
+    "VITAL_SOURCES",
+    "WakeDecision",
+    "arousal_of",
+    "drain_budget",
+    "salience_of",
+    "shorten_tau_to",
+]
+
+#: The flag the vital class lives behind. Default OFF, and OFF is the protected
+#: behaviour: with it off, a vital event cannot wake anything.
+VITAL_ENV = "AION_THALAMUS_VITAL"
+
+#: ``salience = clip01(CLASS_WEIGHT + W_NOVELTY * novelty + W_URGENCY * urgency)``
+W_NOVELTY = 0.25
+W_URGENCY = 0.20
+
+#: The world's tick period, used for an envelope's ``ts`` only (it mirrors
+#: ``aion.sim.world.TICK_DT``; a *time* is provenance here, never a decision).
+FRAME_SECONDS = 0.001
+
+#: Novelty is ``1 - max cosine`` against the last this-many SEEN events: the same
+#: Judge/embedder seam the DMN path uses, so the swap to a real embedder is one
+#: argument.
+NOVELTY_WINDOW = 64
+
+#: ``arousal = 1 - exp(-|h| / AROUSAL_SCALE)``: bounded in [0, 1], 0 at rest,
+#: strictly increasing in |h|, and it saturates rather than growing without bound
+#: (an ODE state that blows up cannot buy unbounded attention).
+AROUSAL_SCALE = 1.0
+
+#: ``drain = 1 + floor(DRAIN_SPAN * arousal)``: the queue's effective depth per
+#: tick, 1 at rest and 3 at full arousal. Monotone non-decreasing by construction,
+#: and the steps are what the gate prints as the map.
+DRAIN_SPAN = 3
+
+#: ``shorten_tau_to = clamp(TAU_REF_MS * (1 - salience), TAU_MIN_MS, TAU_MAX_MS)``
+#: for a salience at or above the floor, else ``None``. A REQUEST, never applied.
+TAU_REF_MS = 120.0
+SHORTEN_FLOOR = 0.5
+
+#: ``(field, predicate, bound)`` on the telemetry log's ``ticks`` row. Two, both
+#: about the loop's own cadence/absorption: a cadence that has collapsed and a
+#: tick that masked its own input.
+ALARM_BOUNDS: Mapping[str, tuple[str, str, float]] = {
+    "cadence_alarm": ("tau_ms", "gt", 300.0),
+    "sensory_mask": ("sensory_mask", "gt", 0.0),
+}
+
+#: The deferred-Cmd forms the HOST interprets (a Cmd is DATA; this is the parser).
+DEFER_TO_TICK = "defer-to-tick"
+AFTER_TICKS = "after-ticks"
+
+
+class ThalamusError(ValueError):
+    """An event or a request the thalamus refuses."""
+
+
+def clip01(value: float) -> float:
+    return 0.0 if value <= 0.0 else 1.0 if value >= 1.0 else float(value)
+
+
+# --------------------------------------------------------------------------- #
+# The event classes and the records that carry them
+# --------------------------------------------------------------------------- #
+
+
+class EventClass(StrEnum):
+    """Where an event came from. ``VITAL`` is a MARKER, not a source."""
+
+    EXTERNAL = "EXTERNAL"
+    TIMER = "TIMER"
+    ALARM = "ALARM"
+    HOST = "HOST"
+    VITAL = "VITAL"
+
+
+VITAL_SOURCES = (EventClass.EXTERNAL, EventClass.HOST)
+
+#: Per-class prior in the salience map. ALARM sits high because an internal
+#: threshold is the one event that is about the system's own health; TIMER sits
+#: above EXTERNAL because a deferred command was already promised a tick.
+CLASS_WEIGHT = {
+    EventClass.EXTERNAL: 0.30,
+    EventClass.TIMER: 0.35,
+    EventClass.ALARM: 0.55,
+    EventClass.HOST: 0.45,
+    EventClass.VITAL: 1.00,
+}
+
+#: Per-class urgency prior. A host event is the orchestrator's voice, which is
+#: why it outranks a timer even though its class weight is lower.
+URGENCY_PRIOR = {
+    EventClass.EXTERNAL: 0.50,
+    EventClass.TIMER: 0.40,
+    EventClass.ALARM: 0.70,
+    EventClass.HOST: 0.90,
+    EventClass.VITAL: 1.00,
+}
+
+
+@dataclass(frozen=True)
+class Event:
+    """One event, scored and queued. Immutable: requeueing keeps the salience.
+
+    ``tick`` is the ARRIVAL tick — for a fired timer it is the tick it fired,
+    which is what makes the exactness assertion (``tick == scheduled_tick + n``) a
+    claim about the queue rather than about a log line.
+    """
+
+    id: str
+    cls: EventClass
+    text: str
+    tick: int
+    urgency: float = 0.5
+    vital: bool = False
+    payload: Mapping[str, Any] = field(default_factory=dict)
+    due: int | None = None
+    scheduled_tick: int | None = None
+    novelty: float = 0.0
+    salience: float = 0.0
+    seq: int = 0
+
+    @property
+    def is_timer(self) -> bool:
+        return self.cls is EventClass.TIMER
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "class": self.cls.value,
+            "text": self.text,
+            "tick": self.tick,
+            "urgency": self.urgency,
+            "vital": self.vital,
+            "due": self.due,
+            "scheduled_tick": self.scheduled_tick,
+            "novelty": self.novelty,
+            "salience": self.salience,
+        }
+
+
+@dataclass(frozen=True)
+class Admission:
+    """One crossing: which event, when it arrived, at which tick it was admitted."""
+
+    event_id: str
+    cls: EventClass
+    arrival: int
+    admitted_tick: int
+    salience: float
+
+    @property
+    def latency(self) -> int:
+        """Event arrival -> admitting tick, in ticks (>= 0)."""
+
+        return max(0, self.admitted_tick - self.arrival)
+
+
+@dataclass(frozen=True)
+class WakeDecision:
+    """Whether one event may end a masked sleep window — and if not, why not."""
+
+    honored: bool
+    reason: str
+    maintenance_required: bool = True
+
+
+@dataclass(frozen=True)
+class SleepOutcome:
+    """What one masked sleep window cost, and whether it was cut short."""
+
+    ticks: int
+    span: int
+    woke_early: bool
+    refused: int
+    pending: int
+    reason: str
+    maintenance_required: bool = True
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "ticks": self.ticks,
+            "span": self.span,
+            "woke_early": self.woke_early,
+            "refused": self.refused,
+            "pending": self.pending,
+            "reason": self.reason,
+            "maintenance_required": self.maintenance_required,
+        }
+
+
+@dataclass(frozen=True)
+class ThalamusAttention:
+    """The DATA object the ODE-facing tick consumes. The thalamus decides nothing.
+
+    ``shorten_tau_to`` is a request bounded by the gate's own cadence range and is
+    never applied by the world (see the module docstring). ``inject_stimulus`` is
+    the stimulus that DID cross this tick — one vector, already published, whose
+    provenance names every event it carries.
+    """
+
+    salience: float
+    shorten_tau_to: float | None
+    inject_stimulus: Stimulus | None
+    events: tuple[str, ...] = ()
+    arousal: float = 0.0
+    drain: int = 0
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "salience": self.salience,
+            "shorten_tau_to": self.shorten_tau_to,
+            "events": list(self.events),
+            "arousal": self.arousal,
+            "drain": self.drain,
+            "inject": self.inject_stimulus.text if self.inject_stimulus else None,
+        }
+
+
+# --------------------------------------------------------------------------- #
+# The maps (pure, documented, and asserted by the gate)
+# --------------------------------------------------------------------------- #
+
+
+def _queue_key(event: Event) -> tuple[float, int, int]:
+    """The dequeue key: higher salience first, then a vital marker, then arrival.
+
+    The middle term is what makes "a vital event queues at TOP salience and is
+    the first thing drained" a property rather than a tie-break accident: several
+    classes reach salience 1.0, and among equals the vital marker wins.
+    """
+
+    return (-event.salience, 0 if event.vital else 1, event.seq)
+
+
+def salience_of(
+    cls: EventClass,
+    *,
+    novelty: float,
+    urgency: float,
+    vital: bool = False,
+) -> float:
+    """``f(class, novelty, urgency)`` in [0, 1]; a vital marker takes 1.0.
+
+    Each term is non-negative and the weighted sum is clipped, so the map is
+    monotone non-decreasing in novelty and in urgency for every class — which is
+    what the ordering property is built on.
+    """
+
+    if vital:
+        # Top salience BY CONSTRUCTION: "queues at top salience" is a promise, not
+        # a hope that the weights happen to add up.
+        return 1.0
+    base = CLASS_WEIGHT[EventClass(cls)]
+    return clip01(base + W_NOVELTY * clip01(novelty) + W_URGENCY * clip01(urgency))
+
+
+def _h_norm(state: Any) -> float:
+    """|h| from a regulator readout, a state vector, or a plain scalar."""
+
+    value = getattr(state, "h_norm", None)
+    if value is not None:
+        return float(value)
+    if isinstance(state, (int, float)):
+        return float(state)
+    vector = getattr(state, "h", state)
+    vector = getattr(vector, "detach", lambda: vector)()
+    vector = vector.tolist() if hasattr(vector, "tolist") else vector
+    total = 0.0
+    stack = [vector]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, (list, tuple)):
+            stack.extend(item)
+        elif isinstance(item, (int, float)):
+            total += float(item) ** 2
+    return math.sqrt(total)
+
+
+def arousal_of(state: Any) -> float:
+    """``1 - exp(-|h| / AROUSAL_SCALE)``: the arousal READ off the ODE's state.
+
+    Bounded in [0, 1], zero at rest, strictly increasing in ``|h|``, and a
+    non-finite state reads as 0 (a poisoned solver must not buy attention). The
+    gate sweeps it and prints the map.
+    """
+
+    norm = _h_norm(state)
+    if not math.isfinite(norm) or norm <= 0.0:
+        return 0.0
+    return 1.0 - math.exp(-norm / AROUSAL_SCALE)
+
+
+def drain_budget(arousal: float) -> int:
+    """``1 + floor(DRAIN_SPAN * arousal)``: the queue's effective depth per tick."""
+
+    return 1 + int(DRAIN_SPAN * clip01(arousal))
+
+
+def shorten_tau_to(salience: float) -> float | None:
+    """The cadence the attention ASKS for; ``None`` below the floor.
+
+    Clamped to the gate's own range by importing the gate's own constants, so a
+    request can never be outside the codomain of the thing it is asking.
+    """
+
+    from ..regulator.gate import TAU_MAX_MS, TAU_MIN_MS
+
+    if salience < SHORTEN_FLOOR:
+        return None
+    asked = TAU_REF_MS * (1.0 - clip01(salience))
+    return round(min(TAU_MAX_MS, max(TAU_MIN_MS, asked)), 6)
+
+
+# --------------------------------------------------------------------------- #
+# The thalamus
+# --------------------------------------------------------------------------- #
+
+
+class Thalamus:
+    """The relay, the queue and the arousal read. No actuator, no new channel."""
+
+    def __init__(
+        self,
+        *,
+        bus: Bus | None = None,
+        guard: Any = None,
+        encoder: SensoryEncoder | None = None,
+        embed: Callable[[str], Any] | None = None,
+        embed_dim: int = EMBED_DIM,
+        vital: bool | None = None,
+        arousal_scale: float = AROUSAL_SCALE,
+    ) -> None:
+        self.bus = bus
+        self.guard = guard
+        self.encoder = encoder if encoder is not None else SensoryEncoder()
+        self._embed = embed if embed is not None else (lambda text: hashing_embed(text, embed_dim))
+        self.embed_dim = int(embed_dim)
+        self.vital_enabled = (
+            bool(vital)
+            if vital is not None
+            else os.environ.get(VITAL_ENV, "").strip() == "1"
+        )
+        self.arousal_scale = float(arousal_scale)
+        self.arousal = 0.0
+        self.tick = -1
+        self.epoch = 0
+
+        self._queue: list[tuple[float, int, Event]] = []
+        self._timers: list[tuple[int, int, Event]] = []
+        self._seen: list[Any] = []
+        self._seq = 0
+        self.events: list[Event] = []
+        self.admissions: list[Admission] = []
+        self.quarantine: list[tuple[Event, str]] = []
+        self.mask_refusals = 0
+        self.last_refusal: str | None = None
+        self.attentions: list[ThalamusAttention] = []
+        self.crossed = 0
+
+    # -- binding ------------------------------------------------------------ #
+
+    def bind(self, *, bus: Bus | None = None, guard: Any = None) -> "Thalamus":
+        """Attach the world's bus and the guard the bus consults."""
+
+        if bus is not None:
+            self.bus = bus
+        if guard is not None:
+            self.guard = guard
+        return self
+
+    # -- intake ------------------------------------------------------------- #
+
+    def submit(self, event: Event, *, tick: int | None = None) -> Event:
+        """Score and queue one event. Deny-bias: an escalated tag is quarantined."""
+
+        if not isinstance(event, Event):
+            raise ThalamusError(f"not an event: {type(event).__name__}")
+        if event.cls is EventClass.VITAL:
+            raise ThalamusError(
+                "VITAL is a marker, not a source: set vital=True on an EXTERNAL "
+                f"(human input) or HOST (stop condition) event, got class VITAL"
+            )
+        if event.vital:
+            if event.cls not in VITAL_SOURCES:
+                raise ThalamusError(
+                    f"only {'/'.join(c.value for c in VITAL_SOURCES)} may carry the vital "
+                    f"marker, got {event.cls.value}"
+                )
+            if event.cls is EventClass.HOST and not event.payload.get("stop_condition"):
+                raise ThalamusError(
+                    "a HOST event may be vital only when it carries a stop_condition payload"
+                )
+        arrival = int(event.tick if tick is None else tick)
+        self._seq += 1
+        scored = self._score(event, arrival)
+        # Deny-bias at intake: the sleep mask keys on the EXTERNAL tag, so an event
+        # the classifier would escalate above EXTERNAL is quarantined here rather
+        # than allowed to cross under a tag the mask does not check.
+        verdict = self._classify(scored)
+        if verdict != GuardTag.EXTERNAL:
+            self.quarantine.append(
+                (scored, f"the classifier escalated this event to {verdict.value}: it "
+                         f"may not cross the sensory edge (the sleep mask keys on EXTERNAL)")
+            )
+            return scored
+        heapq.heappush(self._queue, (*_queue_key(scored), scored))
+        self.events.append(scored)
+        return scored
+
+    def schedule_cmd(self, sexpr: str, *, emitted_tick: int) -> Event | None:
+        """A deferred Cmd, as DATA: schedule it and return the TIMER event.
+
+        ``(defer-to-tick T)`` fires at T; ``(after-ticks N)`` fires at
+        ``emitted_tick + N``. Anything else is not a deferral and returns ``None``
+        (the Cmd still goes to the effector; it just was not scheduled).
+        """
+
+        try:
+            parsed = parse_sexpr(sexpr)
+        except Exception as exc:  # not a Cmd shape at all
+            raise ThalamusError(f"a deferred Cmd is an s-expression: {sexpr!r} ({exc})") from exc
+        if not isinstance(parsed, list) or len(parsed) != 2:
+            return None
+        head, argument = parsed[0], parsed[1]
+        if head == DEFER_TO_TICK:
+            due = int(str(argument))
+            delay = due - int(emitted_tick)
+        elif head == AFTER_TICKS:
+            delay = int(str(argument))
+            due = int(emitted_tick) + delay
+        else:
+            return None
+        if due < int(emitted_tick):
+            raise ThalamusError(
+                f"a timer may not be scheduled in the past: due {due} from tick {emitted_tick}"
+            )
+        event = Event(
+            id=f"timer-{self._seq + 1:05d}",
+            cls=EventClass.TIMER,
+            text=f"deferred command fired after {delay} tick(s): {sexpr}",
+            tick=due,
+            urgency=URGENCY_PRIOR[EventClass.TIMER],
+            payload={"sexpr": sexpr, "delay": delay},
+            due=due,
+            scheduled_tick=int(emitted_tick),
+        )
+        self._seq += 1
+        heapq.heappush(self._timers, (due, self._seq, event))
+        return event
+
+    def alarms_from_row(self, row: Mapping[str, Any], *, tick: int) -> list[Event]:
+        """ALARM events for one telemetry ``ticks`` row that crossed a bound."""
+
+        out: list[Event] = []
+        for name, (field_name, predicate, bound) in ALARM_BOUNDS.items():
+            raw = row.get(field_name)
+            if raw is None:
+                continue
+            value = float(raw)
+            crossed = value > bound if predicate == "gt" else value >= bound
+            if not crossed:
+                continue
+            out.append(
+                Event(
+                    id=f"alarm-{name}-{tick:05d}",
+                    cls=EventClass.ALARM,
+                    text=(
+                        f"telemetry alarm {name}: the {field_name.replace('_', ' ')} reached "
+                        f"{value:.3f}, over {bound:.3f}"
+                    ),
+                    tick=int(tick),
+                    urgency=URGENCY_PRIOR[EventClass.ALARM],
+                    payload={"threshold": field_name, "value": value, "bound": bound, "tick": int(tick)},
+                )
+            )
+        return out
+
+    def poll_telemetry(self, log: Any, *, tick: int) -> list[Event]:
+        """Subscribe to the telemetry log's EXISTING table and enqueue its alarms."""
+
+        row = log.conn.execute("SELECT * FROM ticks WHERE tick = ?", (int(tick),)).fetchone()
+        if row is None:
+            return []
+        events = self.alarms_from_row(dict(row), tick=int(tick))
+        for event in events:
+            self.submit(event, tick=int(tick))
+        return events
+
+    def _score(self, event: Event, arrival: int) -> Event:
+        vector = self._embed(text_of(event.text))
+        novelty = 1.0
+        if self._seen:
+            best = -1.0
+            for previous in self._seen[-NOVELTY_WINDOW:]:
+                dot = float(sum(a * b for a, b in zip(vector, previous)))
+                best = max(best, dot)
+            novelty = clip01(1.0 - best)
+        self._seen.append(list(vector))
+        if len(self._seen) > NOVELTY_WINDOW:
+            self._seen = self._seen[-NOVELTY_WINDOW:]
+        urgency = clip01(event.urgency + URGENCY_PRIOR[event.cls])
+        return Event(
+            id=event.id,
+            cls=event.cls,
+            text=event.text,
+            tick=arrival,
+            urgency=event.urgency,
+            vital=event.vital,
+            payload=dict(event.payload),
+            due=event.due,
+            scheduled_tick=event.scheduled_tick,
+            novelty=round(novelty, 9),
+            salience=round(
+                salience_of(event.cls, novelty=novelty, urgency=urgency, vital=event.vital), 9
+            ),
+            seq=self._seq,
+        )
+
+    @staticmethod
+    def _classify(event: Event) -> GuardTag:
+        payload = {"text": event.text, "payload": dict(event.payload)}
+        return classify(payload, dst=Node.ODE, declared=GuardTag.EXTERNAL).tag
+
+    # -- the tick boundary --------------------------------------------------- #
+
+    def read_arousal(self, state: Any) -> float:
+        """Read arousal off the ODE's current state/readout (no other input)."""
+
+        raw = _h_norm(state)
+        if not math.isfinite(raw) or raw <= 0.0:
+            self.arousal = 0.0
+        else:
+            self.arousal = 1.0 - math.exp(-raw / self.arousal_scale)
+        return self.arousal
+
+    def _fire_due(self, tick: int) -> list[Event]:
+        fired: list[Event] = []
+        while self._timers and self._timers[0][0] <= tick:
+            due, _, event = heapq.heappop(self._timers)
+            arrived = Event(
+                id=event.id,
+                cls=event.cls,
+                text=event.text,
+                tick=int(tick),
+                urgency=event.urgency,
+                payload=dict(event.payload),
+                due=due,
+                scheduled_tick=event.scheduled_tick,
+            )
+            self.submit(arrived, tick=int(tick))
+            fired.append(arrived)
+        return fired
+
+    def pending(self) -> int:
+        return len(self._queue)
+
+    def peek(self) -> Event | None:
+        """The event that will drain first (nothing is removed)."""
+
+        return self._queue[0][-1] if self._queue else None
+
+    def vital_pending(self) -> Event | None:
+        """The highest-salience vital event still queued, if any."""
+
+        vital = [entry[-1] for entry in self._queue if entry[-1].vital]
+        return max(vital, key=lambda event: (event.salience, -event.seq)) if vital else None
+
+    async def pump(self, tick: int | None = None, *, epoch: int | None = None) -> ThalamusAttention | None:
+        """Drain up to the arousal budget and publish ONE sensory envelope.
+
+        Timers due at or before ``tick`` fire first (so a timer due at ``t`` is
+        admitted in tick ``t``, not ``t+1``). A refusal by the bus (the sleep mask)
+        requeues every drained event with its salience intact and returns
+        ``None``: an event the mask held is not lost, it is early.
+
+        ``epoch`` is the session epoch the world's own sensory edge carries; the
+        bus refuses a non-monotonic epoch per source, so the relay must speak the
+        same clock the world does.
+        """
+
+        at = int(self.tick + 1 if tick is None else tick)
+        self.tick = at
+        if epoch is not None:
+            self.epoch = int(epoch)
+        self._fire_due(at)
+        if not self._queue:
+            return None
+        budget = drain_budget(self.arousal)
+        drained: list[Event] = []
+        while self._queue and len(drained) < budget:
+            drained.append(heapq.heappop(self._queue)[-1])
+        stimulus = self._coalesce(drained)
+        envelope = self._envelope(stimulus, at)
+        if self.bus is not None:
+            try:
+                await self.bus.publish("sensory", envelope)
+            except BusRefusal as exc:
+                self.mask_refusals += 1
+                self.last_refusal = str(exc)
+                for event in drained:
+                    heapq.heappush(self._queue, (*_queue_key(event), event))
+                return None
+        self.crossed += 1
+        top = max(drained, key=lambda event: event.salience)
+        attention = ThalamusAttention(
+            salience=top.salience,
+            shorten_tau_to=shorten_tau_to(top.salience),
+            inject_stimulus=stimulus,
+            events=tuple(event.id for event in drained),
+            arousal=round(self.arousal, 9),
+            drain=len(drained),
+        )
+        self.attentions.append(attention)
+        for event in drained:
+            self.admissions.append(
+                Admission(
+                    event_id=event.id,
+                    cls=event.cls,
+                    arrival=event.tick,
+                    admitted_tick=at,
+                    salience=event.salience,
+                )
+            )
+        return attention
+
+    def _coalesce(self, drained: Sequence[Event]) -> Stimulus:
+        stimuli = [self.encoder.encode(event.text) for event in drained]
+        return combine(
+            stimuli,
+            passthrough={
+                "events": [event.id for event in drained],
+                "classes": [event.cls.value for event in drained],
+                "salience": round(max(event.salience for event in drained), 9),
+                "arousal": round(self.arousal, 9),
+            },
+            parents=tuple(event.id for event in drained),
+        )
+
+    def _envelope(self, stimulus: Stimulus, tick: int) -> Envelope:
+        """The ONE edge: SENSORY -> ODE, EXTERNAL, on the existing channel."""
+
+        return build_envelope(
+            kind=Kind.SENSORY,
+            payload=stimulus.as_payload(),
+            src=Node.SENSORY,
+            dst=Node.ODE,
+            id=f"thal-{self.crossed + 1:05d}",
+            ts=round(tick * FRAME_SECONDS, 9),
+            epoch=max(0, self.epoch),
+            producer="thalamus",
+            declared=GuardTag.EXTERNAL,
+            parents=stimulus.parents,
+        )
+
+    # -- sleep --------------------------------------------------------------- #
+
+    def wake_decision(self, event: Event | None = None) -> WakeDecision:
+        """Whether this event may end a masked sleep window. Flag-gated, narrowly."""
+
+        event = event if event is not None else self.vital_pending()
+        if event is None or not event.vital:
+            return WakeDecision(False, "not vital: only a vital event may request wake")
+        if not self.vital_enabled:
+            return WakeDecision(
+                False,
+                f"{VITAL_ENV} is off: the event queues at top salience and the sleep "
+                f"mask holds (bus-enforced, unchanged)",
+            )
+        return WakeDecision(
+            True,
+            "vital wake honored: the masked window may end early; the sleep cycle's "
+            "maintenance still runs (the wake shortens the QUIET, not the maintenance)",
+        )
+
+    async def sleep_window(self, span: int, *, tick: int | None = None) -> SleepOutcome:
+        """One masked sleep window: the bus refuses every crossing, nothing is lost.
+
+        The mask is the SHIPPED one (``aion.sleep.cycle.SensoryMask`` on the guard
+        the bus consults), so "the mask holds" is a bus refusal that is counted
+        here, not a caller's promise. With ``AION_THALAMUS_VITAL`` on, a queued
+        vital event ends the window early; the cycle's maintenance is never
+        skipped — ``maintenance_required`` is always true and the caller still runs
+        it.
+        """
+
+        from ..sleep.cycle import SensoryMask
+
+        if self.guard is None:
+            raise ThalamusError(
+                "sleep_window needs the guard the bus consults (bind(bus=..., guard=...))"
+            )
+        if not hasattr(self.guard, "sleeping"):
+            raise ThalamusError(
+                "the guard exposes no 'sleeping' switch, so the mask could not be enforced"
+            )
+        span = max(0, int(span))
+        started = int(self.tick + 1 if tick is None else tick)
+        refused_before = self.mask_refusals
+        ticks = 0
+        woke = False
+        reason = "the span ran to its end with the mask held"
+        with SensoryMask(self.guard):
+            for index in range(span):
+                ticks += 1
+                await self.pump(started + index)
+                decision = self.wake_decision()
+                if decision.honored:
+                    woke = True
+                    reason = decision.reason
+                    break
+        return SleepOutcome(
+            ticks=ticks,
+            span=span,
+            woke_early=woke,
+            refused=self.mask_refusals - refused_before,
+            pending=len(self._queue) + len(self._timers),
+            reason=reason,
+        )
+
+    # -- reporting ----------------------------------------------------------- #
+
+    def status(self) -> dict[str, Any]:
+        return {
+            "arousal": round(self.arousal, 9),
+            "drain": drain_budget(self.arousal),
+            "pending": len(self._queue),
+            "timers": len(self._timers),
+            "admitted": len(self.admissions),
+            "crossed": self.crossed,
+            "quarantined": len(self.quarantine),
+            "mask_refusals": self.mask_refusals,
+            "vital": self.vital_enabled,
+            "tick": self.tick,
+        }
+
+    def as_lines(self) -> list[str]:
+        status = self.status()
+        return [
+            f"thalamus: {status['admitted']} event(s) admitted in {status['crossed']} "
+            f"crossing(s), {status['pending']} queued, {status['timers']} timer(s) scheduled",
+            f"  arousal {status['arousal']:.4f} -> drain {status['drain']} event(s)/tick; "
+            f"vital {'ON' if status['vital'] else 'OFF'} ({VITAL_ENV})",
+            f"  quarantined {status['quarantined']}, mask refusals {status['mask_refusals']}",
+        ]

@@ -701,6 +701,7 @@ class World:
         server: Any = None,
         renderer: Any = None,
         seeded_dmn: Any = None,
+        thalamus: Any = None,
     ) -> None:
         import tempfile
         from pathlib import Path as _Path
@@ -752,6 +753,15 @@ class World:
         )
         self.backend = backend if backend is not None else FakeCen()
         self.sensory = SensoryEncoder()
+        # THE THALAMUS SEAM (additive, default None). A supplied thalamus is a bus
+        # relay on the EXISTING sensory edge: it holds the bus, publishes its own
+        # `SENSORY -> ODE` envelope, and scales how deep its queue drains from the
+        # arousal read off this world's ODE state. With no thalamus the tick is
+        # byte-for-byte what it was (the stub world and every CPU-tier number are
+        # untouched).
+        self.thalamus = thalamus
+        if thalamus is not None:
+            thalamus.bind(bus=self.bus, guard=self.guard)
         self.renderer = renderer if renderer is not None else Renderer()
         self.workspace = Workspace()
         self.store = store if store is not None else MemoryStore()
@@ -794,6 +804,8 @@ class World:
         self._h_history: list[Any] = []
         self.head_fits = 0
         self.purges = 0
+        #: The last attention the relay handed this world (None with no thalamus).
+        self.attention: Any = None
 
     # -- lifecycle ---------------------------------------------------------- #
     def close(self) -> None:
@@ -862,17 +874,28 @@ class World:
 
         # 0. the sensory edge: input reaches the loop ONLY here, as a stimulus
         line = self.seeded_dmn.lines[tick % len(self.seeded_dmn.lines)] if self.seeded_dmn.lines else f"tick {tick}"
-        stimulus = self.sensory.encode({"tick": tick, "text": line})
-        try:
-            await self._pub(
-                "sensory", kind=Kind.SENSORY, payload=stimulus.as_payload(),
-                src=Node.SENSORY, dst=Node.ODE, ts=ts, epoch=epoch, declared=GuardTag.EXTERNAL,
-            )
-        except Exception:
-            # The mask is enforced by the bus, so a masked tick is a refusal here
-            # and not a silent skip: the loop's own bookkeeping must not claim to
-            # have been stimulated when the bus said no.
-            pass
+        attention = await self.thalamus.pump(tick, epoch=epoch) if self.thalamus is not None else None
+        stimulus = None
+        if attention is not None and attention.inject_stimulus is not None:
+            # The relay already published this tick's ONE `SENSORY -> ODE`
+            # envelope; the world consumes its vector and does not publish a
+            # second one. `shorten_tau_to` stays a REQUEST: the cadence is the
+            # gate's, and this line cannot move it.
+            stimulus = attention.inject_stimulus
+            self.attention = attention
+            self._tick_counts["sensory"] = self._tick_counts.get("sensory", 0) + 1
+        else:
+            stimulus = self.sensory.encode({"tick": tick, "text": line})
+            try:
+                await self._pub(
+                    "sensory", kind=Kind.SENSORY, payload=stimulus.as_payload(),
+                    src=Node.SENSORY, dst=Node.ODE, ts=ts, epoch=epoch, declared=GuardTag.EXTERNAL,
+                )
+            except Exception:
+                # The mask is enforced by the bus, so a masked tick is a refusal here
+                # and not a silent skip: the loop's own bookkeeping must not claim to
+                # have been stimulated when the bus said no.
+                pass
 
         # 1. the DMN emits; the macro loop's seed goes in as TEXT, never as a wire
         candidate_env = self._candidate(tick, epoch, ts)
@@ -894,6 +917,10 @@ class World:
         )
         readout, self.h = self.regulator.tick(inputs, h=self.h)
         load_pred = [round(float(v.detach()), 9) for v in readout.load_pred]
+        if self.thalamus is not None:
+            # Arousal is READ off the state the ODE just produced; it scales the
+            # NEXT tick's queue depth (the sensory edge runs before the solve).
+            self.thalamus.read_arousal(readout)
         if readout.h_norm > H_NORM_LIMIT:
             divergences.append(f"ODE state blow-up at tick {tick}: |h|={readout.h_norm:.3f}")
 
@@ -1247,6 +1274,10 @@ class World:
         report = SleepCycle(keep_tables=keep_tables).run(context)
         self.cycle += 1
         self.h = self.regulator.initial_state(1)
+        if self.thalamus is not None:
+            # h is reset at the boundary, so arousal is re-read from the reset
+            # state: a sleeping system is not "aroused" by yesterday's trajectory.
+            self.thalamus.read_arousal(self.h)
         self.recalibration = report.recalibration
         self.depth = 0
         self.invariant = "(invariant genesis none)"
