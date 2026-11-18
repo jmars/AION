@@ -36,6 +36,7 @@ from ..guard.routing_guard import RESTRICTED_TAGS
 
 __all__ = [
     "FORMAL_KINDS",
+    "LiveRenderer",
     "Renderer",
     "RendererError",
     "assert_no_return_channel",
@@ -156,3 +157,108 @@ class Renderer:
 
 def render_envelope(envelope: Envelope, renderer: Renderer | None = None) -> str:
     return (renderer or Renderer()).present(envelope)
+
+
+class LiveRenderer(Renderer):
+    """The renderer seat, ON DEMAND: formal lines are buffered, prose is asked for later.
+
+    Why it buffers instead of calling out inside ``present``: the plan's VRAM rule
+    (MEASURED, ``real/llamacpp/seat-configs.md``) is that the renderer's ~6.0 GiB
+    does NOT fit beside the DMN (7.46) and CEN (5.78) on a 15.9 GiB card, so the
+    seat is up only for render events and stopped after. A per-envelope call would
+    mean a load per tick; a BATCH does not. ``present`` therefore keeps every
+    property the base class enforces -- formal kinds only, the ``RESTRICTED``
+    banner, no return channel -- and appends the formal body to ``pending``; the
+    run brings the seat up, drains the batch through :meth:`flush`, and stops it.
+
+    A RESTRICTED envelope is rendered FORMALLY and never buffered: the banner's
+    "(not narrated as prose)" is then true of the live path as well as the CPU
+    one (MEASURED: asked to narrate a ``self_weights`` payload, the seat wrote a
+    description of a weight vector -- the laundering the banner prevents).
+
+    With no endpoint the class is inert (``flush`` returns nothing), which is what
+    makes it safe as a default-off flag: the CPU tier never constructs it.
+    """
+
+    def __init__(self, *, endpoint: str | None = None, model: str = "renderer",
+                 timeout: float = 300.0, max_items: int = 8):
+        super().__init__()
+        self.endpoint = endpoint
+        self.model = model
+        self.timeout = float(timeout)
+        self.max_items = int(max_items)
+        self.pending: list[dict[str, str]] = []
+        self.prose: list[str] = []
+        self.failures: int = 0
+        self.restricted_formal: int = 0
+
+    def present(self, envelope: Envelope) -> str:
+        line = super().present(envelope)
+        body, meta = _formal_body(envelope)
+        # A RESTRICTED envelope is NOT buffered for narration. The base class's
+        # banner says "(reception without reduction; not narrated as prose)" and
+        # MEASURED this matters: asked to render a `self_weights` payload, the
+        # seat answered "This is a weight vector representing coefficients for a
+        # linear combination of features..." -- exactly the laundry the banner
+        # exists to prevent. The human sees the class and the formal body, never
+        # a prose wrapper that could make weights read as narrative.
+        if envelope.tag in RESTRICTED_TAGS:
+            self.restricted_formal += 1
+            return line
+        if len(self.pending) < self.max_items:
+            self.pending.append({
+                "body": body,
+                "form": meta["form"],
+                "src": envelope.src.value,
+                "tag": GuardTag(envelope.tag).value,
+                "restricted": str(envelope.tag in RESTRICTED_TAGS).lower(),
+            })
+        return line
+
+    def flush(self) -> list[str]:
+        """Ask the seat for one sentence of prose per buffered formal line."""
+
+        if not self.endpoint or not self.pending:
+            return []
+        import json
+        import urllib.request
+
+        out: list[str] = []
+        for item in self.pending:
+            banner = (f"This item is classed {item['tag']} (restricted: "
+                      f"{item['restricted']}); name that class plainly.\n"
+                      if item["restricted"] == "true" else "")
+            body = {
+                "model": self.model,
+                "messages": [
+                    {"role": "system", "content": (
+                        "You render formal results as prose for a human reader. "
+                        "One or two sentences. Do not add facts, do not reason, "
+                        "do not ask questions.")},
+                    {"role": "user", "content": banner + item["body"]},
+                ],
+                "temperature": 0.5,
+                "max_tokens": 160,
+            }
+            request = urllib.request.Request(
+                self.endpoint.rstrip("/") + "/v1/chat/completions",
+                data=json.dumps(body).encode(),
+                headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(request, timeout=self.timeout) as reply:
+                    data = json.loads(reply.read().decode())
+                text = str(data["choices"][0]["message"].get("content") or "").strip()
+            except Exception:                      # noqa: BLE001 - a dead seat is counted
+                self.failures += 1
+                continue
+            out.append(text)
+            self.prose.append(text)
+        self.pending = []
+        return out
+
+    def summary(self) -> dict[str, int]:
+        base = super().summary()
+        base.update({"pending": len(self.pending), "prose": len(self.prose),
+                     "live_failures": self.failures,
+                     "restricted_formal_only": self.restricted_formal})
+        return base

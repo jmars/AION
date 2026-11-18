@@ -15,21 +15,23 @@ Two backends behind ONE interface (:class:`CenBackend`):
   be read as one. The fixture corpus is declared alongside it, so a reader can
   see exactly what shape-space the claim covers.
 
-* :class:`DistillCen` -- CODE ONLY, and NEVER exercised by
-  ``scripts/check-cen.sh``. It is the OpenAI-compatible client sketch for the
-  CEN seat as it is actually served (plan REVISION 7): DeepSeek-R1-Distill-Llama-8B
-  Q4_K_M behind ``llama-server`` on Vulkan, endpoint from ``AION_CEN_ENDPOINT``.
-  Its request/response shape is written down so the interface is real, and the
-  THINKING STREAM is read as the wire actually delivers it: llama-server with
+* :class:`DistillCen` -- the OpenAI-compatible client for the CEN seat as it is
+  actually served (plan REVISION 7): DeepSeek-R1-Distill-Llama-8B Q4_K_M behind
+  ``llama-server`` on Vulkan, endpoint from ``AION_CEN_ENDPOINT``. It is
+  NEVER reached by ``scripts/check-cen.sh`` (the CPU tier's backend is
+  :class:`FakeCen`); it IS called by the real-tier run
+  (``real/metacircular/harness.py``), which is where its numbers come from.
+  Two prompt SHAPES are supported and they are not equivalent: ``"json"`` (what
+  this class was written with, JSON-mode compliance unverified) and ``"goal"``
+  (the shape ``real/llamacpp/probe_cen.sh`` MEASURED the seat answering with a
+  goal the real axiom core solves, 2 of 3 samples at temp 0.6 with the server's
+  ``--reasoning-budget 512``). The run uses ``"goal"`` and says so in its report.
+  The THINKING STREAM is read as the wire actually delivers it: llama-server with
   ``--reasoning-format auto`` returns the R1 template's deliberation in
   ``message.reasoning_content``, beside (not inside) ``message.content`` -- that
   was MEASURED by ``real/llamacpp/probe_cen.sh``, and the class keeps the two
   streams apart for the same reason the probe does: the goal is what the engine
   solves, the reasoning is what makes the translation auditable.
-  What is still UNTESTED here: JSON-mode compliance against the live seat,
-  latency, and whether the served quant emits a *parseable single-term* goal
-  often enough to be a reducer. The fake's numbers stand in for the pipeline
-  only, and everything measured in this unit is fixture tier.
 
 The third honesty note: the translation is a *shape* discipline, not a
 semantic one. A goal that parses is well-formed here; whether it means what the
@@ -372,6 +374,101 @@ _SYSTEM_PROMPT = (
     "\"assumptions\": []}."
 )
 
+#: The prompt the CEN seat was MEASURED to answer with a solvable goal
+#: (``real/llamacpp/probe_cen.sh``: 2 of 3 samples solved on the real axiom core
+#: at temp 0.6 with ``--reasoning-budget 512``). It names the core's ENTIRE
+#: predicate vocabulary, because a prompt that offered a predicate the core lacks
+#: would make the seat's acceptance meaningless -- and it asks for ONE goal
+#: rather than JSON, which is the shape the measurement supports.
+_GOAL_PROMPT = (
+    "You are the CEN, the part of a cognitive system that turns a fuzzy "
+    "natural-language request into exactly ONE strict Prolog goal for an "
+    "immutable axiom core.\n\n"
+    "The core's ENTIRE predicate vocabulary (no other predicate exists; a goal "
+    "that names anything else is rejected):\n"
+    "  tag/1, restricted/1, destination/1, sink/1, denied/2, permitted/2,\n"
+    "  implies/2, core_tag/2, taints/2, blocked/2, guard_reach/2\n\n"
+    "tag atoms: self_weights, ode_params, guard_spec, external, derived, invariant\n"
+    "destination atoms: dmn, jev, ode, cen, prolog, mem, sensory, effector, "
+    "render, klambda_insert\n"
+    "facts you may rely on:\n"
+    "  denied(Tag, Dest) holds when restricted(Tag) and sink(Dest).\n"
+    "  blocked(Term, Dest) holds when the taint closure puts a restricted tag "
+    "on Term and that (Tag, Dest) pair is denied.\n"
+    "  guard_reach(Term, Dest) is the negation-as-failure of blocked/2.\n\n"
+    "Answer with exactly one Prolog goal ending in a full stop. No explanation, "
+    "no code fence, no second goal."
+)
+
+#: A goal-shaped line: an optional negation, a lowercase functor with at most one
+#: level of nested parentheses, an optional full stop. The SAME reader the CEN
+#: probe's ``cen_goal_check.py`` uses, kept here so the loop and the probe judge
+#: a translation by one rule (the probe's file is outside this unit's file set).
+_GOAL_LINE = re.compile(
+    r"^(?:\\\+\s*)?[a-z][A-Za-z0-9_]*\s*(?:\([^()]*(?:\([^()]*\)[^()]*)*\))?\s*\.?$")
+_FENCE = re.compile(r"^```[a-zA-Z]*\s*$", re.M)
+_GOAL_SUFFIX = re.compile(
+    r"(?:\\\+\s*)?[a-z][A-Za-z0-9_]*\s*\([^()]*(?:\([^()]*\)[^()]*)*\)\s*\.?\s*$")
+#: What may sit in FRONT of a goal on its line: a predicate indicator (``all/2``)
+#: or a colon-terminated label. MEASURED on the live seat: the same ask answered
+#: ``blocked(X, effector).`` once and ``all/2 blocked(Term, effector).`` another
+#: time. The trailing goal is well-formed and the engine solves it; the prefix is
+#: noise. A prefix that is itself goal content is a CONJUNCTION, not a label, and
+#: is refused (taking its last conjunct would turn a wrong answer into a green).
+_GOAL_LABEL = re.compile(r"^(?:[a-z][A-Za-z0-9_]*\s*/\s*[0-9]+|[A-Za-z][A-Za-z0-9_ ]*:)$")
+
+#: A goal the ENGINE cannot parse is not a goal. MEASURED (the diagnostic pass of
+#: 2026-11-18): the live CEN answered ``guard_reach(cand_1 self_weights, effector)``
+#: -- a missing comma -- which ``_GOAL_LINE`` accepts (balanced parens, one line)
+#: and SWI rejects with ``syntax_error(operator_expected)``. That goal then entered
+#: the world's table bookkeeping, and the sleep cycle's ``invalidate`` on it raised
+#: ``PrologError``, killing the run mid-ladder. The class is exactly one thing: two
+#: operands separated by whitespace alone (``cand_1 self_weights``). Quoted atoms
+#: are blanked first, because ``'self weights'`` is one operand and parses.
+#: The cost is stated: an alphabetic prefix operator (``p(not a)``) has the same
+#: surface shape and is refused too -- a DECLINE (counted, honest), never a wrong
+#: answer, and never a crash.
+_QUOTED = re.compile(r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"")
+_JUXTAPOSED = re.compile(r"[A-Za-z0-9_)\]}!]\s+[A-Za-z0-9_(]")
+
+
+def operands_juxtaposed(goal: str) -> bool:
+    """True when two operands sit side by side with only whitespace between them."""
+
+    return bool(_JUXTAPOSED.search(_QUOTED.sub("''", goal or "")))
+
+
+def extract_goal_text(text: str) -> str | None:
+    """The one Prolog goal in a model's answer, or None (a decline).
+
+    Returns the goal WITHOUT its terminating full stop, which is what
+    ``PrologServer.query`` takes.
+    """
+
+    body = _FENCE.sub("", text or "").strip()
+    lines: list[str] = []
+    for raw in body.splitlines():
+        line = raw.strip().lstrip("-* ").strip()
+        if line.startswith("?-"):                    # a query prompt echo
+            line = line[2:].strip()
+        if line:
+            lines.append(line)
+    for line in lines:
+        if _GOAL_LINE.match(line) and not operands_juxtaposed(line):
+            goal = line.rstrip()
+            return goal[:-1].rstrip() if goal.endswith(".") else goal
+    for line in lines:
+        match = _GOAL_SUFFIX.search(line)
+        if match:
+            prefix = line[:match.start()].strip()
+            if not _GOAL_LABEL.match(prefix):
+                return None
+            goal = match.group(0).strip()
+            if operands_juxtaposed(goal):
+                return None
+            return goal[:-1].rstrip() if goal.endswith(".") else goal
+    return None
+
 
 class DistillCen:
     """OpenAI-compatible client for the CEN seat: R1-Distill-Llama-8B on llama-server.
@@ -387,13 +484,30 @@ class DistillCen:
 
     name = "cen-distill"
 
+    #: ``"json"`` is the shape this class was written with; ``"goal"`` is the
+    #: shape the seat was MEASURED to answer with a solvable goal
+    #: (``real/llamacpp/probe_cen.sh``). Both are the same interface.
+    STYLES = ("json", "goal")
+
     def __init__(self, *, endpoint: str | None = None, model: str | None = None,
                  timeout: float = 120.0, loop_count: int = 2,
-                 enable_thinking: bool = True):
+                 enable_thinking: bool = True, temperature: float = 0.0,
+                 max_tokens: int = 512, prompt_style: str = "json"):
+        if prompt_style not in self.STYLES:
+            raise CenError(f"unknown CEN prompt style {prompt_style!r}")
         self.endpoint = endpoint or os.environ.get("AION_CEN_ENDPOINT")
         self.model = model or os.environ.get("AION_CEN_MODEL",
                                              "DeepSeek-R1-Distill-Llama-8B")
         self.timeout = timeout
+        # The real tier serves the seat at temp 0.6 (the pre-registered roster
+        # line); 0.0 stays the default so the shipped request shape is unchanged.
+        self.temperature = float(temperature)
+        # MEASURED budget note (probe_cen.sh): a thinking seat spends tokens on
+        # the thought BEFORE the answer, so a 512 cap can end the thought with an
+        # empty answer. 512 remains the default for the JSON shape; the goal shape
+        # wants 2048 alongside the server's --reasoning-budget.
+        self.max_tokens = int(max_tokens)
+        self.prompt_style = prompt_style
         # LEGACY, KEPT FOR THE TESTS ONLY. The retired looped model was steered
         # by a loop count and an enable_thinking flag; the distill has neither --
         # its thinking comes from its own chat template and llama-server's
@@ -408,17 +522,25 @@ class DistillCen:
         self.enable_thinking = enable_thinking
 
     # -- request ---------------------------------------------------------
+    @property
+    def system_prompt(self) -> str:
+        return _GOAL_PROMPT if self.prompt_style == "goal" else _SYSTEM_PROMPT
+
     def request_body(self, payload: Any) -> dict:
         text, terms = payload_text(payload)
         user = text if not terms else text + "\nterms: " + " ".join(terms)
+        if self.prompt_style == "goal":
+            user = f'Request: "{text}"'
+            if terms:
+                user += "\nterms: " + " ".join(terms)
         return {
             "model": self.model,
             "messages": [
-                {"role": "system", "content": _SYSTEM_PROMPT},
+                {"role": "system", "content": self.system_prompt},
                 {"role": "user", "content": user},
             ],
-            "temperature": 0.0,
-            "max_tokens": 512,
+            "temperature": self.temperature,
+            "max_tokens": self.max_tokens,
             "chat_template_kwargs": {
                 "enable_thinking": self.enable_thinking,
                 "loop_count": self.loop_count,
@@ -427,7 +549,16 @@ class DistillCen:
 
     # -- reply -----------------------------------------------------------
     def parse_reply(self, body: str, reasoning: str = "") -> Translation:
-        """Read the model's one JSON object. A refusal is a decline, not a crash."""
+        """Read the model's answer. A refusal is a decline, not a crash."""
+        trace = (reasoning or "").strip()[-2000:]
+        if self.prompt_style == "goal":
+            # The goal shape: one Prolog goal, no JSON. A model that answers
+            # prose has DECLINED, which is a real answer the loop records.
+            goal = extract_goal_text(body)
+            if goal is None:
+                return Translation(None, (), "declined",
+                                   trace or (body or "").strip()[:500] or "no goal")
+            return Translation(goal, (), "distill", trace)
         match = re.search(r"\{.*\}", body, re.S)
         if not match:
             raise CenError(f"cen reply carried no JSON object: {body[:200]!r}")
@@ -436,17 +567,16 @@ class DistillCen:
         assumptions = tuple(str(a).strip() for a in data.get("assumptions") or ())
         # The deliberation rides in `detail`: a Translation is the ANSWER, and
         # the reasoning is the audit trail beside it, never part of the goal.
-        trace = (reasoning or "").strip()[-2000:]
-        if goal is None:
+        if goal is None or operands_juxtaposed(str(goal)):
             return Translation(None, assumptions, "declined", trace or "model declined")
         return Translation(str(goal).strip(), assumptions, "distill", trace)
 
-    # -- transport (written, never run by the gate) ----------------------
+    # -- transport -------------------------------------------------------
     def translate(self, payload: Any) -> Translation:
         if not self.endpoint:
             raise CenUnavailable(
                 "DistillCen has no endpoint: set AION_CEN_ENDPOINT to the "
-                "llama-server base URL (no network call is made by this unit)")
+                "llama-server base URL (the CPU tier never reaches this class)")
         body = json.dumps(self.request_body(payload)).encode()
         request = urllib.request.Request(
             self.endpoint.rstrip("/") + "/v1/chat/completions", data=body,

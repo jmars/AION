@@ -1,0 +1,54 @@
+{
+  "band": 1.5,
+  "status": "missed",
+  "load_ratio": 0.995286043807861,
+  "task_ratio": 2.1962396031488454,
+  "worst_ratio": 2.1962396031488454,
+  "arms": {
+    "L3": {
+      "self_chars": 2888,
+      "external_chars": 2917,
+      "self": {
+        "load_tv": 8.247396,
+        "task_tv": 3.708333,
+        "reductions": 50,
+        "success_rate": 0.4,
+        "declines": 6,
+        "session": "m1-L3-self"
+      },
+      "external": {
+        "load_tv": 8.286458,
+        "task_tv": 1.688492,
+        "reductions": 50,
+        "success_rate": 0.34,
+        "declines": 9,
+        "session": "m1-L3-external"
+      },
+      "load_ratio": 0.9953,
+      "task_ratio": 2.1962
+    },
+    "L4": {
+      "self_chars": 2571,
+      "external_chars": 2605,
+      "self": {
+        "load_tv": 7.294271,
+        "task_tv": 3.291667,
+        "reductions": 50,
+        "success_rate": 0.36,
+        "declines": 7,
+        "session": "m1-L4-self"
+      },
+      "external": {
+        "load_tv": 7.601562,
+        "task_tv": 4.5,
+        "reductions": 50,
+        "success_rate": 0.34,
+        "declines": 8,
+        "session": "m1-L4-external"
+      },
+      "load_ratio": 0.9596,
+      "task_ratio": 0.7315
+    }
+  },
+  "reason": "worst self/external ratio 2.196 over the 1.5x bound"
+}

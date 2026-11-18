@@ -1,0 +1,12 @@
+{
+  "band": "promotion only on a full stable session",
+  "status": "missed",
+  "decisions": [],
+  "held": [],
+  "teeth": {
+    "divergence": false,
+    "partial_session": false
+  },
+  "note": "the teeth are non-vacuous when both synthetic checks refuse to promote",
+  "reason": "the ladder did not run, so no promotion was decided (the run halted on a protocol stop)"
+}

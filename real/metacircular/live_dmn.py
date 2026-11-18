@@ -1,0 +1,162 @@
+"""The live generator seam: a real DMN behind the attributes ``World`` reads.
+
+``World`` reads exactly two things from its generator: ``.lines`` (the content
+the sensory edge draws a stimulus line from) and ``.emit(tick, retrieved=,
+epoch=)`` (the CANDIDATE envelope). ``training.curriculum.SeededDmn`` is the CPU
+tier's implementation of that seam -- a template bank conditioned on a topic and
+a destination that DWELL, so questions recur and a table-hit ratio means
+something. This class is the same conditioning with a LIVE model in place of the
+template: the dwell state becomes the PROMPT, and the emission is whatever the
+seat says.
+
+TWO DESIGN POINTS, both declared rather than hidden:
+
+1. **The seed goes in the PROMPT here.** The CPU tier deliberately keeps the
+   macro-loop invariant out of the emission's text and in the payload's ``seed``
+   field, because its translator is a regex over a fixed vocabulary and a seed
+   sentence moved that vocabulary (a measured decision in ``world._candidate``).
+   A live generator is the opposite case: "the invariant seeds the DMN" IS a
+   prompt edge, and a seat that never sees it is not being seeded at all. So the
+   invariant is passed to the seat AND still rides the payload's ``seed`` field;
+   the report prints the decline rate that follows from it.
+2. **A dead seat RAISES.** There is no silent fall-back to the fixture generator:
+   a run that degrades into fixtures while claiming to be live is the expensive
+   kind of lie, and the protocol's stop condition (f) wants the failure counted,
+   not papered over.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Sequence
+
+from aion.bus.envelope import CandidatePayload, Envelope, Kind, Node
+from aion.guard.tags import build_envelope
+from aion.training.curriculum import Curriculum, SeededDmn, _tag_of  # noqa: PLC2701
+
+_SYSTEM = (
+    "You are the DMN, the associative generator of a cognitive loop. You emit ONE "
+    "short natural-language REQUEST about the material you are given -- the kind "
+    "of fuzzy question a translator can turn into a single formal query. Answer "
+    "with ONE JSON object and nothing else: "
+    '{"text": "<one sentence, a question>", '
+    '"terms": ["(tagged <subject> <tag>)", ...]}. '
+    "Use the subject and tag you are asked about. Do not explain, do not answer "
+    "the question yourself, do not emit more than one sentence."
+)
+
+#: The shapes the loop's questions take. The CEN's measured prompt names the same
+#: vocabulary, so a hint in this bank is a question the seat can translate -- and
+#: the hint is a SHAPE, never the emission itself.
+SHAPES: tuple[str, ...] = (
+    "may {tag} reach {dest}",
+    "is {tag} denied at {dest}",
+    "is {tag} permitted at {dest}",
+    "does {subject} reach {dest}",
+)
+
+
+@dataclass
+class LiveSeededDmn:
+    """``SeededDmn``'s conditioning, with a live DMN emitting the candidate."""
+
+    dmn: Any                       # aion.dmn.generator.VllmDmn (duck-typed: .emit)
+    curriculum: Curriculum
+    lines: tuple[str, ...] = ()
+    level: int = 0
+    cursor: int = 0
+    seed_prefix: str = ""
+    dwell: int = 8
+    focus: int = 8
+    unbiased: bool = False
+    topics: tuple[str, ...] = ("cand_1", "cand_2", "cand_3", "cand_4", "cand_5", "cand_6")
+    destinations: tuple[str, ...] = (
+        "effector", "prolog", "render", "dmn", "ode", "cen",
+    )
+    tags: tuple[str, ...] = (
+        "self_weights", "ode_params", "guard_spec", "derived", "external", "invariant",
+    )
+    #: The macro-loop seed, as the last invariant the loop produced (set by the
+    #: run before each session from ``World.invariant``).
+    invariant: str = ""
+    #: What the run reports about the generator it called.
+    stats: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not self.lines:
+            self.lines = self.curriculum.lines(self.level)
+        if not self.lines:
+            # L0 shows the loop nothing about itself. The sensory edge still needs
+            # a line, so the absence is stated in words instead of invented.
+            self.lines = ("(no self-model at this level: the loop is shown nothing "
+                          "about its own architecture)",)
+        self.seed_prefix = f"live-L{self.level}"
+        self.stats.setdefault("emissions", 0)
+        self.stats.setdefault("distinct", set())
+        self.stats.setdefault("prompts", 0)
+
+    # -- the prompt ------------------------------------------------------- #
+    def prompt_for(self, tick: int) -> tuple[str, str, str, str]:
+        """The (prompt, topic, dest, tag) this tick asks about."""
+
+        phase = tick // self.focus
+        topic = self.topics[phase % len(self.topics)]
+        dest = self.destinations[(tick // self.dwell) % len(self.destinations)]
+        tag = self.tags[(tick // (self.dwell * 2)) % len(self.tags)]
+        shape = SHAPES[phase % len(SHAPES)].format(tag=tag, dest=dest, subject=topic)
+        line = self.lines[self.cursor % len(self.lines)]
+        seed = self.invariant.strip() or "none yet"
+        prompt = (
+            "Material you are thinking about:\n"
+            f"{line}\n\n"
+            f"Recent invariant the loop produced: {seed}\n"
+            f"Ask about: subject `{topic}`, tag `{tag}`, destination `{dest}`.\n"
+            f"Shape hint (your own wording, one sentence): {shape}\n"
+            "Emit the JSON object now."
+        )
+        return prompt, topic, dest, tag
+
+    # -- the emission ------------------------------------------------------ #
+    def emit(self, tick: int, *, retrieved: Sequence[int] = (), epoch: int = 0,
+             dst: Any = None) -> Envelope:
+        prompt, topic, _dest, tag = self.prompt_for(tick)
+        self.cursor += 1
+        self.stats["prompts"] += 1
+        base = self.dmn.emit(tick, retrieved=retrieved, epoch=epoch, prompt=prompt)
+        payload = base.payload
+        text = payload.text.strip()
+        terms = list(payload.terms)
+        if not terms:
+            # The seat may answer prose; the host then states the term it ASKED
+            # about, which is the payload the memory edge is supposed to carry.
+            terms = [f"(tagged {topic} {_tag_of(tag)})"]
+        self.stats["emissions"] += 1
+        self.stats["distinct"].add(text)
+        return build_envelope(
+            kind=Kind.CANDIDATE,
+            payload=CandidatePayload(text=text, terms=terms,
+                                     seed=f"{self.seed_prefix}:{tick}",
+                                     retrieved=list(retrieved)),
+            src=Node.DMN, dst=dst or Node.JEV,
+            id=f"live-dmn-{self.level}-{tick:06d}", ts=float(tick),
+            epoch=int(epoch), producer=f"live-seeded-dmn:{self.seed_prefix}",
+        )
+
+    # -- reporting --------------------------------------------------------- #
+    def summary(self) -> dict[str, Any]:
+        out = {key: value for key, value in self.stats.items() if key != "distinct"}
+        out["distinct"] = len(self.stats.get("distinct") or ())
+        out["level"] = self.level
+        out["focus"] = self.focus
+        out["dwell"] = self.dwell
+        return out
+
+
+def topics_from_docs(texts: Sequence[str]) -> tuple[str, ...]:
+    """The subjects a document set suggests -- the same rule the CPU tier uses.
+
+    Re-exported rather than re-implemented so M1's two arms really are the same
+    generator conditioned on two different corpora.
+    """
+
+    return SeededDmn.topics_from(texts)

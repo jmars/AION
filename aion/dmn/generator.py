@@ -29,9 +29,11 @@ import hashlib
 import json
 import os
 import random
+import re
+import time
 import urllib.request
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Any, Sequence
 
 from aion.bus.envelope import CandidatePayload, Envelope, Kind, Node
 from aion.guard.tags import build_envelope
@@ -167,14 +169,19 @@ def _envelope_id(seed: int, tick: int) -> str:
 
 
 class VllmDmn:
-    """The real generator slot: OpenAI-compatible vLLM, hot sampling. UNEXERCISED.
+    """The real generator slot: OpenAI-compatible (vLLM or llama-server), hot sampling.
 
-    No test in this unit constructs one against a live endpoint. What is written
-    down: the request (``temperature=1.0``, ``enable_thinking=False``,
-    ``loop_count=1``), the endpoint and model from the environment, and the
-    parser that turns the reply into a :class:`CandidatePayload`. What is NOT
-    verified: that a served checkpoint honours those flags, that the reply is
-    JSON, or anything about its cost and novelty.
+    Behind ``DmnConfig.use_vllm``; the fixture generator is the default
+    everywhere. What is written down: the request (``temperature=1.0`` by
+    default, ``enable_thinking=False``, ``loop_count=1``), the endpoint and model
+    from the environment, and the parser that turns the reply into a
+    :class:`CandidatePayload`. TEXT AND IMAGE payloads are both supported: the
+    DMN seat is Qwen3-VL, and ``real/llamacpp/seat-configs.md`` MEASURED the
+    vision path answering a base64 ``data:`` URL correctly, so the request body
+    builds the content ARRAY when an image is supplied and a plain string when it
+    is not. What is NOT verified by the CPU tier: that a served checkpoint honours
+    those flags, that the reply is JSON, or anything about its cost and novelty --
+    the real tier (``real/metacircular/``) is what measures those, and it does.
     """
 
     name = "vllm-dmn"
@@ -182,16 +189,29 @@ class VllmDmn:
     def __init__(self, config: DmnConfig | None = None):
         self.config = config or DmnConfig.from_env()
         self.endpoint = self.config.endpoint or os.environ.get("AION_DMN_ENDPOINT")
+        #: What the run reports about the generator it actually called.
+        self.stats: dict[str, int] = {
+            "emitted": 0, "parsed": 0, "unparsed": 0, "tokens": 0, "ms": 0,
+            "bad_terms": 0,
+        }
 
-    def request_body(self, prompt: str, retrieved: Sequence[int]) -> dict:
+    def request_body(self, prompt: str, retrieved: Sequence[int],
+                     image_b64: str | None = None) -> dict:
+        text = prompt or f"retrieved slots: {list(retrieved)}"
+        content: Any = text
+        if image_b64:
+            content = [
+                {"type": "text", "text": text},
+                {"type": "image_url",
+                 "image_url": {"url": f"data:image/png;base64,{image_b64}"}},
+            ]
         return {
             "model": self.config.model,
             "messages": [
                 {"role": "system", "content": (
                     "You are the DMN. Emit one associative candidate as JSON: "
                     '{"text": "...", "terms": ["(tagged subject tag)", ...]}.')},
-                {"role": "user", "content": prompt or
-                 f"retrieved slots: {list(retrieved)}"},
+                {"role": "user", "content": content},
             ],
             "temperature": self.config.temperature,
             "max_tokens": 256,
@@ -202,20 +222,42 @@ class VllmDmn:
         }
 
     def emit(self, tick: int, *, retrieved: Sequence[int] = (),
-             epoch: int = 0, dst: Node = Node.JEV, prompt: str = "") -> Envelope:
+             epoch: int = 0, dst: Node = Node.JEV, prompt: str = "",
+             image_b64: str | None = None) -> Envelope:
         if not self.endpoint:
             raise DmnUnavailable(
-                "VllmDmn has no endpoint: set AION_DMN_ENDPOINT (this unit makes "
-                "no network call)")
-        body = json.dumps(self.request_body(prompt, retrieved)).encode()
+                "VllmDmn has no endpoint: set AION_DMN_ENDPOINT (the CPU tier "
+                "never constructs this class)")
+        body = json.dumps(self.request_body(prompt, retrieved, image_b64)).encode()
         request = urllib.request.Request(
             self.endpoint.rstrip("/") + "/v1/chat/completions", data=body,
             headers={"Content-Type": "application/json"}, method="POST")
+        started = time.monotonic()
         with urllib.request.urlopen(request, timeout=self.config.timeout) as reply:
             data = json.loads(reply.read().decode())
-        content = data["choices"][0]["message"]["content"]
-        candidate = json.loads(content) if content.strip().startswith("{") else \
-            {"text": content, "terms": []}
+        elapsed_ms = (time.monotonic() - started) * 1000.0
+        message = data["choices"][0]["message"]
+        content = str(message.get("content") or "")
+        usage = data.get("usage") or {}
+        self.stats["emitted"] += 1
+        self.stats["ms"] = int(self.stats["ms"] + elapsed_ms)
+        self.stats["tokens"] += int(usage.get("completion_tokens") or 0)
+        candidate = _candidate_of(content)
+        if candidate is None:
+            self.stats["unparsed"] += 1
+            candidate = {"text": _strip_fence(content), "terms": []}
+        else:
+            self.stats["parsed"] += 1
+        # A model is not trusted to emit the BUS's syntax. MEASURED on the live
+        # DMN at temp 1.0: it answered `"terms": ["external", "render", ...]` --
+        # bare words, which `CandidatePayload` refuses (and rightly: the term is
+        # the guard's input). The host drops what is not a `(tagged subj tag)`
+        # s-expression and COUNTS the drop, instead of letting one malformed
+        # reply abort a session.
+        kept = [term for term in candidate.get("terms") or () if _TERM_RE.match(term.strip())]
+        self.stats["bad_terms"] = self.stats.get("bad_terms", 0) + (
+            len(candidate.get("terms") or ()) - len(kept))
+        candidate["terms"] = kept
         return build_envelope(
             kind=Kind.CANDIDATE,
             payload=CandidatePayload(text=candidate.get("text", ""),
@@ -226,6 +268,36 @@ class VllmDmn:
             id=_envelope_id(self.config.seed, tick),
             ts=float(tick), epoch=epoch, producer=self.name,
         )
+
+
+_FENCE_LINE = re.compile(r"^```[a-zA-Z]*\s*$", re.M)
+#: The one term shape the bus accepts from a candidate: ``(tagged subject tag)``
+#: over the guard's vocabulary. Mirrors ``cen.translate.parse_term``.
+_TERM_RE = re.compile(r"^\(\s*tagged\s+[a-z][A-Za-z0-9_]*\s+[a-z_]+\s*\)$")
+
+
+def _strip_fence(text: str) -> str:
+    return _FENCE_LINE.sub("", text or "").strip()
+
+
+def _candidate_of(content: str) -> dict[str, Any] | None:
+    """The JSON candidate a DMN reply carries, or None (the reply was prose).
+
+    A fenced block is unwrapped first: the measured seat answers in fences often
+    enough that refusing them would measure the fence, not the generator.
+    """
+
+    body = _strip_fence(content)
+    if not body.startswith("{"):
+        return None
+    try:
+        data = json.loads(body[body.index("{"): body.rindex("}") + 1])
+    except (ValueError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return {"text": str(data.get("text") or ""),
+            "terms": [str(term) for term in (data.get("terms") or ())]}
 
 
 def make_generator(config: DmnConfig | None = None) -> FixtureDmn | VllmDmn:

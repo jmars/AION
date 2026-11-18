@@ -699,6 +699,8 @@ class World:
         curriculum: Any = None,
         store: Any = None,
         server: Any = None,
+        renderer: Any = None,
+        seeded_dmn: Any = None,
     ) -> None:
         import tempfile
         from pathlib import Path as _Path
@@ -732,7 +734,16 @@ class World:
         self.curriculum = curriculum if curriculum is not None else Curriculum()
         self.curriculum.level = int(self.config.level)
         self.dmn = FixtureDmn(DmnConfig(seed=self.config.dmn_seed))
-        self.seeded_dmn = SeededDmn(self.dmn, self.curriculum, level=int(self.config.level))
+        # The generator seam, injected or built. A supplied ``seeded_dmn`` is what
+        # the real tier uses to put a LIVE generator behind the same two attributes
+        # this class reads (``.lines`` for the stimulus edge, ``.emit`` for the
+        # emission); the default is unchanged, so the CPU tier's golden hash is
+        # untouched.
+        self.seeded_dmn = (
+            seeded_dmn
+            if seeded_dmn is not None
+            else SeededDmn(self.dmn, self.curriculum, level=int(self.config.level))
+        )
         self.judge = judge if judge is not None else Judge(seed=self.config.judge_seed)
         self.regulator = (
             regulator
@@ -741,7 +752,7 @@ class World:
         )
         self.backend = backend if backend is not None else FakeCen()
         self.sensory = SensoryEncoder()
-        self.renderer = Renderer()
+        self.renderer = renderer if renderer is not None else Renderer()
         self.workspace = Workspace()
         self.store = store if store is not None else MemoryStore()
         self.server = server if server is not None else PrologServer()

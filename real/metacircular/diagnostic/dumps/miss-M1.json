@@ -1,0 +1,54 @@
+{
+  "band": 1.5,
+  "status": "missed",
+  "load_ratio": 1.330945573911545,
+  "task_ratio": 1.7840703922813979,
+  "worst_ratio": 1.7840703922813979,
+  "arms": {
+    "L3": {
+      "self_chars": 2888,
+      "external_chars": 2917,
+      "self": {
+        "load_tv": 9.677083,
+        "task_tv": 2.0,
+        "reductions": 50,
+        "success_rate": 0.4,
+        "declines": 6,
+        "session": "m1-L3-self"
+      },
+      "external": {
+        "load_tv": 7.270833,
+        "task_tv": 1.121032,
+        "reductions": 50,
+        "success_rate": 0.22,
+        "declines": 19,
+        "session": "m1-L3-external"
+      },
+      "load_ratio": 1.3309,
+      "task_ratio": 1.7841
+    },
+    "L4": {
+      "self_chars": 2571,
+      "external_chars": 2605,
+      "self": {
+        "load_tv": 8.75,
+        "task_tv": 2.625,
+        "reductions": 50,
+        "success_rate": 0.38,
+        "declines": 6,
+        "session": "m1-L4-self"
+      },
+      "external": {
+        "load_tv": 7.859375,
+        "task_tv": 2.875,
+        "reductions": 50,
+        "success_rate": 0.34,
+        "declines": 6,
+        "session": "m1-L4-external"
+      },
+      "load_ratio": 1.1133,
+      "task_ratio": 0.913
+    }
+  },
+  "reason": "worst self/external ratio 1.784 over the 1.5x bound"
+}

@@ -1,0 +1,5 @@
+{
+  "band": 0.25,
+  "status": "missed",
+  "reason": "no L4 self-model session ran, so no exposure labels exist"
+}

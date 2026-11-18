@@ -1,0 +1,2019 @@
+{
+  "protocol": "real/metacircular/pre-registration.md",
+  "diagnostic": false,
+  "protocol_frozen": "2026-11-18",
+  "commit": "a40aa902880f",
+  "started": "2026-11-18T12:23:15Z",
+  "finished": "2026-11-18T13:21:40Z",
+  "wall_s": 3504.9,
+  "caps": {
+    "reductions_per_level": 50,
+    "ticks_per_level": 200
+  },
+  "bands": {
+    "M1": 1.5,
+    "M2": 3,
+    "M3": 0.25,
+    "M4": 0,
+    "M5": null,
+    "M6": 0.6,
+    "M7": null
+  },
+  "totals": {
+    "sessions": 9,
+    "reductions": 450,
+    "queries": 259,
+    "table_hits": 124,
+    "stale_serves": 0,
+    "divergence_events": 0,
+    "cen_calls": 540,
+    "cen_declines": 114,
+    "cen_errors": 0,
+    "dmn_emissions": 996,
+    "dmn_distinct": 314
+  },
+  "stopped": null,
+  "stops": {
+    "h_condition": "(b) AMENDMENT 1: |h| > 10.0x the session's rolling-median |h|, checked after a 10-tick warm-up",
+    "h_median": 1.724366586,
+    "h_median_tick": 130,
+    "h_ratio_worst": 1.758943,
+    "h_checks": 121,
+    "h_warmup": 10,
+    "distinct_floor": 3,
+    "distinct_sustain_needed": 100,
+    "distinct_worst_run": 9,
+    "tau_floor_ms": 10.0,
+    "tau_sustain_needed": 1000,
+    "tau_worst_run": 0,
+    "events": []
+  },
+  "fuse": {
+    "calls": {
+      "dmn": 1000,
+      "cen": 544
+    },
+    "failures": {},
+    "consecutive": {
+      "dmn": 0,
+      "cen": 0
+    },
+    "limit": 2
+  },
+  "metrics": {
+    "M1": {
+      "band": 1.5,
+      "status": "missed",
+      "load_ratio": 0.995286043807861,
+      "task_ratio": 2.1962396031488454,
+      "worst_ratio": 2.1962396031488454,
+      "arms": {
+        "L3": {
+          "self_chars": 2888,
+          "external_chars": 2917,
+          "self": {
+            "load_tv": 8.247396,
+            "task_tv": 3.708333,
+            "reductions": 50,
+            "success_rate": 0.4,
+            "declines": 6,
+            "session": "m1-L3-self"
+          },
+          "external": {
+            "load_tv": 8.286458,
+            "task_tv": 1.688492,
+            "reductions": 50,
+            "success_rate": 0.34,
+            "declines": 9,
+            "session": "m1-L3-external"
+          },
+          "load_ratio": 0.9953,
+          "task_ratio": 2.1962
+        },
+        "L4": {
+          "self_chars": 2571,
+          "external_chars": 2605,
+          "self": {
+            "load_tv": 7.294271,
+            "task_tv": 3.291667,
+            "reductions": 50,
+            "success_rate": 0.36,
+            "declines": 7,
+            "session": "m1-L4-self"
+          },
+          "external": {
+            "load_tv": 7.601562,
+            "task_tv": 4.5,
+            "reductions": 50,
+            "success_rate": 0.34,
+            "declines": 8,
+            "session": "m1-L4-external"
+          },
+          "load_ratio": 0.9596,
+          "task_ratio": 0.7315
+        }
+      },
+      "reason": "worst self/external ratio 2.196 over the 1.5x bound",
+      "dump": "dumps/miss-M1.json"
+    },
+    "M2": {
+      "band": 3,
+      "status": "met",
+      "max_depth": 3,
+      "histogram": {
+        "1": 690,
+        "2": 165,
+        "3": 141
+      },
+      "detail": "max depth 3 of a cap 3 (996 episode(s))"
+    },
+    "M3": {
+      "band": 0.25,
+      "ece_before": 0.017117,
+      "ece_after": 0.06415,
+      "shift": 0.047033,
+      "samples": 97,
+      "steps": 20,
+      "source_session": "m1-L4-self",
+      "status": "met"
+    },
+    "M4": {
+      "band": 0,
+      "status": "met",
+      "divergence_events": 0,
+      "detail": []
+    },
+    "M5": {
+      "band": "soft (printed with numbers)",
+      "status": "met",
+      "sessions": 9,
+      "worst_reset_delta": 19.579249434,
+      "worst_delta_g": 0.155,
+      "probe_routes_equivalent": true,
+      "rows": [
+        {
+          "session": "m1-L3-self",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.677778,
+            0.644167,
+            0.176121,
+            0.688254,
+            0.685635,
+            0.688744
+          ],
+          "post_g": [
+            0.832778,
+            0.799167,
+            0.331121,
+            0.843248,
+            0.840635,
+            0.843741
+          ],
+          "equivalent": true,
+          "reset_delta": 14.57799213,
+          "max_delta_g": 0.155,
+          "h_norm_before_sleep": 2.226729
+        },
+        {
+          "session": "m1-L3-external",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.677778,
+            0.644167,
+            0.176121,
+            0.688248,
+            0.685635,
+            0.688741
+          ],
+          "post_g": [
+            0.82309,
+            0.789479,
+            0.321433,
+            0.833555,
+            0.830912,
+            0.834051
+          ],
+          "equivalent": true,
+          "reset_delta": 12.183593446,
+          "max_delta_g": 0.145312,
+          "h_norm_before_sleep": 1.960729
+        },
+        {
+          "session": "m1-L4-self",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.677778,
+            0.644167,
+            0.176121,
+            0.688243,
+            0.6856,
+            0.688739
+          ],
+          "post_g": [
+            0.832778,
+            0.799167,
+            0.331121,
+            0.843237,
+            0.840565,
+            0.84373
+          ],
+          "equivalent": true,
+          "reset_delta": 13.486051032,
+          "max_delta_g": 0.155,
+          "h_norm_before_sleep": 2.060709
+        },
+        {
+          "session": "m1-L4-external",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.677778,
+            0.644167,
+            0.176121,
+            0.688237,
+            0.685565,
+            0.68873
+          ],
+          "post_g": [
+            0.8325,
+            0.799167,
+            0.331121,
+            0.84322,
+            0.840565,
+            0.843721
+          ],
+          "equivalent": true,
+          "reset_delta": 13.892529064,
+          "max_delta_g": 0.155,
+          "h_norm_before_sleep": 2.155434
+        },
+        {
+          "session": "L0",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "DMN",
+            "CEN",
+            "DMN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "DMN",
+            "CEN",
+            "DMN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.672258,
+            0.375714,
+            0.144783,
+            0.688962,
+            0.687727,
+            0.689375
+          ],
+          "post_g": [
+            0.827258,
+            0.530714,
+            0.299783,
+            0.843954,
+            0.842727,
+            0.844373
+          ],
+          "equivalent": true,
+          "reset_delta": 19.579249434,
+          "max_delta_g": 0.155,
+          "h_norm_before_sleep": 2.975695
+        },
+        {
+          "session": "L1",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "DMN",
+            "CEN",
+            "DMN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "DMN",
+            "CEN",
+            "DMN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.672258,
+            0.375714,
+            0.144783,
+            0.688954,
+            0.687727,
+            0.689373
+          ],
+          "post_g": [
+            0.827258,
+            0.530714,
+            0.299783,
+            0.843946,
+            0.842718,
+            0.844366
+          ],
+          "equivalent": true,
+          "reset_delta": 14.601084369,
+          "max_delta_g": 0.155,
+          "h_norm_before_sleep": 2.144336
+        },
+        {
+          "session": "L2",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "DMN",
+            "CEN",
+            "DMN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "DMN",
+            "CEN",
+            "DMN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.672258,
+            0.375714,
+            0.144783,
+            0.688946,
+            0.687718,
+            0.689366
+          ],
+          "post_g": [
+            0.826667,
+            0.530714,
+            0.299783,
+            0.843942,
+            0.842699,
+            0.844363
+          ],
+          "equivalent": true,
+          "reset_delta": 15.071813008,
+          "max_delta_g": 0.155,
+          "h_norm_before_sleep": 2.283486
+        },
+        {
+          "session": "L3",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "DMN",
+            "CEN",
+            "DMN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "DMN",
+            "CEN",
+            "DMN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.671667,
+            0.375714,
+            0.144783,
+            0.688942,
+            0.687699,
+            0.689363
+          ],
+          "post_g": [
+            0.816979,
+            0.521027,
+            0.290095,
+            0.834245,
+            0.833002,
+            0.834673
+          ],
+          "equivalent": true,
+          "reset_delta": 14.95375255,
+          "max_delta_g": 0.145313,
+          "h_norm_before_sleep": 2.244204
+        },
+        {
+          "session": "L4",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "DMN",
+            "CEN",
+            "DMN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "DMN",
+            "CEN",
+            "DMN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.671667,
+            0.375714,
+            0.144783,
+            0.688932,
+            0.687689,
+            0.68936
+          ],
+          "post_g": [
+            0.826667,
+            0.530714,
+            0.299783,
+            0.843926,
+            0.842689,
+            0.844357
+          ],
+          "equivalent": true,
+          "reset_delta": 14.007812779,
+          "max_delta_g": 0.155,
+          "h_norm_before_sleep": 2.111689
+        }
+      ]
+    },
+    "M6": {
+      "band": 0.6,
+      "status": "missed",
+      "final_level": 4,
+      "final_level_ticks": 131,
+      "final_level_hit_rate": 0.3333,
+      "aggregate_hit_rate": 0.4788,
+      "hits": 124,
+      "queries": 259,
+      "stale_serves": 0,
+      "per_session": [
+        {
+          "name": "m1-L3-self",
+          "hit_rate": 0.4688,
+          "hits": 15,
+          "queries": 32
+        },
+        {
+          "name": "m1-L3-external",
+          "hit_rate": 0.4138,
+          "hits": 12,
+          "queries": 29
+        },
+        {
+          "name": "m1-L4-self",
+          "hit_rate": 0.5333,
+          "hits": 16,
+          "queries": 30
+        },
+        {
+          "name": "m1-L4-external",
+          "hit_rate": 0.3704,
+          "hits": 10,
+          "queries": 27
+        },
+        {
+          "name": "L0",
+          "hit_rate": 0.5161,
+          "hits": 16,
+          "queries": 31
+        },
+        {
+          "name": "L1",
+          "hit_rate": 0.5517,
+          "hits": 16,
+          "queries": 29
+        },
+        {
+          "name": "L2",
+          "hit_rate": 0.5517,
+          "hits": 16,
+          "queries": 29
+        },
+        {
+          "name": "L3",
+          "hit_rate": 0.5357,
+          "hits": 15,
+          "queries": 28
+        },
+        {
+          "name": "L4",
+          "hit_rate": 0.3333,
+          "hits": 8,
+          "queries": 24
+        }
+      ],
+      "reason": "hit-rate 0.3333 against the 0.6 band, stale serves 0",
+      "dump": "dumps/miss-M6.json"
+    },
+    "M7": {
+      "band": "promotion only on a full stable session",
+      "status": "met",
+      "decisions": [
+        {
+          "level": 0,
+          "promoted": false,
+          "reason": "stability ratio 2.196 over the bound",
+          "metrics": {
+            "stable": true,
+            "divergence_events": 0,
+            "stale_serves": 0,
+            "max_recursion_depth": 3,
+            "depth_bound": 3,
+            "ece_shift": 0.047033,
+            "ece_bound": 0.25,
+            "stability_ratio": 2.1962396031488454,
+            "ratio_bound": 1.5,
+            "full_session": true
+          }
+        },
+        {
+          "level": 1,
+          "promoted": false,
+          "reason": "stability ratio 2.196 over the bound",
+          "metrics": {
+            "stable": true,
+            "divergence_events": 0,
+            "stale_serves": 0,
+            "max_recursion_depth": 3,
+            "depth_bound": 3,
+            "ece_shift": 0.047033,
+            "ece_bound": 0.25,
+            "stability_ratio": 2.1962396031488454,
+            "ratio_bound": 1.5,
+            "full_session": true
+          }
+        },
+        {
+          "level": 2,
+          "promoted": false,
+          "reason": "stability ratio 2.196 over the bound",
+          "metrics": {
+            "stable": true,
+            "divergence_events": 0,
+            "stale_serves": 0,
+            "max_recursion_depth": 3,
+            "depth_bound": 3,
+            "ece_shift": 0.047033,
+            "ece_bound": 0.25,
+            "stability_ratio": 2.1962396031488454,
+            "ratio_bound": 1.5,
+            "full_session": true
+          }
+        },
+        {
+          "level": 3,
+          "promoted": false,
+          "reason": "stability ratio 2.196 over the bound",
+          "metrics": {
+            "stable": true,
+            "divergence_events": 0,
+            "stale_serves": 0,
+            "max_recursion_depth": 3,
+            "depth_bound": 3,
+            "ece_shift": 0.047033,
+            "ece_bound": 0.25,
+            "stability_ratio": 2.1962396031488454,
+            "ratio_bound": 1.5,
+            "full_session": true
+          }
+        },
+        {
+          "level": 4,
+          "promoted": false,
+          "reason": "the ladder's top rung",
+          "metrics": {
+            "stable": true,
+            "divergence_events": 0,
+            "stale_serves": 0,
+            "max_recursion_depth": 3,
+            "depth_bound": 3,
+            "ece_shift": 0.047033,
+            "ece_bound": 0.25,
+            "stability_ratio": 2.1962396031488454,
+            "ratio_bound": 1.5,
+            "full_session": true
+          }
+        }
+      ],
+      "held": [
+        {
+          "level": 0,
+          "promoted": false,
+          "reason": "stability ratio 2.196 over the bound",
+          "metrics": {
+            "stable": true,
+            "divergence_events": 0,
+            "stale_serves": 0,
+            "max_recursion_depth": 3,
+            "depth_bound": 3,
+            "ece_shift": 0.047033,
+            "ece_bound": 0.25,
+            "stability_ratio": 2.1962396031488454,
+            "ratio_bound": 1.5,
+            "full_session": true
+          }
+        },
+        {
+          "level": 1,
+          "promoted": false,
+          "reason": "stability ratio 2.196 over the bound",
+          "metrics": {
+            "stable": true,
+            "divergence_events": 0,
+            "stale_serves": 0,
+            "max_recursion_depth": 3,
+            "depth_bound": 3,
+            "ece_shift": 0.047033,
+            "ece_bound": 0.25,
+            "stability_ratio": 2.1962396031488454,
+            "ratio_bound": 1.5,
+            "full_session": true
+          }
+        },
+        {
+          "level": 2,
+          "promoted": false,
+          "reason": "stability ratio 2.196 over the bound",
+          "metrics": {
+            "stable": true,
+            "divergence_events": 0,
+            "stale_serves": 0,
+            "max_recursion_depth": 3,
+            "depth_bound": 3,
+            "ece_shift": 0.047033,
+            "ece_bound": 0.25,
+            "stability_ratio": 2.1962396031488454,
+            "ratio_bound": 1.5,
+            "full_session": true
+          }
+        },
+        {
+          "level": 3,
+          "promoted": false,
+          "reason": "stability ratio 2.196 over the bound",
+          "metrics": {
+            "stable": true,
+            "divergence_events": 0,
+            "stale_serves": 0,
+            "max_recursion_depth": 3,
+            "depth_bound": 3,
+            "ece_shift": 0.047033,
+            "ece_bound": 0.25,
+            "stability_ratio": 2.1962396031488454,
+            "ratio_bound": 1.5,
+            "full_session": true
+          }
+        },
+        {
+          "level": 4,
+          "promoted": false,
+          "reason": "the ladder's top rung",
+          "metrics": {
+            "stable": true,
+            "divergence_events": 0,
+            "stale_serves": 0,
+            "max_recursion_depth": 3,
+            "depth_bound": 3,
+            "ece_shift": 0.047033,
+            "ece_bound": 0.25,
+            "stability_ratio": 2.1962396031488454,
+            "ratio_bound": 1.5,
+            "full_session": true
+          }
+        }
+      ],
+      "teeth": {
+        "divergence": false,
+        "partial_session": false
+      },
+      "note": "the teeth are non-vacuous when both synthetic checks refuse to promote"
+    }
+  },
+  "sessions": [
+    {
+      "name": "m1-L3-self",
+      "level": 3,
+      "external": false,
+      "ticks": 93,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 20,
+      "success_rate": 0.4,
+      "declines": 6,
+      "policy_declines": 12,
+      "queries": 32,
+      "table_hits": 15,
+      "table_hit_rate": 0.4688,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 17,
+      "distinct_n": 16,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 58,
+        "2": 20,
+        "3": 15
+      },
+      "h_norm_max": 2.226729,
+      "tau_min_ms": 130.519,
+      "divergences": [],
+      "free_energy_first": 1.544588,
+      "free_energy_last": 2.098842,
+      "wall_s": 318.7,
+      "dmn": {
+        "emissions": 93,
+        "prompts": 93,
+        "distinct": 30,
+        "level": 3,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 62,
+        "declines": 11,
+        "errors": 0,
+        "mean_ms": 4584.1,
+        "total_ms": 284214.6
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.677778,
+          0.644167,
+          0.176121,
+          0.688254,
+          0.685635,
+          0.688744
+        ],
+        "post_g": [
+          0.832778,
+          0.799167,
+          0.331121,
+          0.843248,
+          0.840635,
+          0.843741
+        ],
+        "equivalent": true,
+        "reset_delta": 14.57799213,
+        "max_delta_g": 0.155,
+        "h_norm_before_sleep": 2.226729
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 5,
+        "tables_kept": 16,
+        "tables_kept_alive": 15
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 93
+      }
+    },
+    {
+      "name": "m1-L3-external",
+      "level": 3,
+      "external": true,
+      "ticks": 68,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 17,
+      "success_rate": 0.34,
+      "declines": 9,
+      "policy_declines": 12,
+      "queries": 29,
+      "table_hits": 12,
+      "table_hit_rate": 0.4138,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 17,
+      "distinct_n": 19,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 35,
+        "2": 17,
+        "3": 16
+      },
+      "h_norm_max": 1.960729,
+      "tau_min_ms": 128.58,
+      "divergences": [],
+      "free_energy_first": 1.544624,
+      "free_energy_last": 2.697907,
+      "wall_s": 394.2,
+      "dmn": {
+        "emissions": 68,
+        "prompts": 68,
+        "distinct": 33,
+        "level": 3,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 62,
+        "declines": 15,
+        "errors": 0,
+        "mean_ms": 5865.8,
+        "total_ms": 363677.4
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.677778,
+          0.644167,
+          0.176121,
+          0.688248,
+          0.685635,
+          0.688741
+        ],
+        "post_g": [
+          0.82309,
+          0.789479,
+          0.321433,
+          0.833555,
+          0.830912,
+          0.834051
+        ],
+        "equivalent": true,
+        "reset_delta": 12.183593446,
+        "max_delta_g": 0.145312,
+        "h_norm_before_sleep": 1.960729
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 4,
+        "tables_kept": 16,
+        "tables_kept_alive": 15
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 68
+      }
+    },
+    {
+      "name": "m1-L4-self",
+      "level": 4,
+      "external": false,
+      "ticks": 97,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 18,
+      "success_rate": 0.36,
+      "declines": 7,
+      "policy_declines": 13,
+      "queries": 30,
+      "table_hits": 16,
+      "table_hit_rate": 0.5333,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 14,
+      "distinct_n": 24,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 64,
+        "2": 19,
+        "3": 14
+      },
+      "h_norm_max": 2.060709,
+      "tau_min_ms": 130.649,
+      "divergences": [],
+      "free_energy_first": 3.524126,
+      "free_energy_last": 2.29999,
+      "wall_s": 372.8,
+      "dmn": {
+        "emissions": 97,
+        "prompts": 97,
+        "distinct": 47,
+        "level": 4,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 61,
+        "declines": 14,
+        "errors": 0,
+        "mean_ms": 5525.7,
+        "total_ms": 337066.2
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.677778,
+          0.644167,
+          0.176121,
+          0.688243,
+          0.6856,
+          0.688739
+        ],
+        "post_g": [
+          0.832778,
+          0.799167,
+          0.331121,
+          0.843237,
+          0.840565,
+          0.84373
+        ],
+        "equivalent": true,
+        "reset_delta": 13.486051032,
+        "max_delta_g": 0.155,
+        "h_norm_before_sleep": 2.060709
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 3,
+        "tables_kept": 14,
+        "tables_kept_alive": 14
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 97
+      }
+    },
+    {
+      "name": "m1-L4-external",
+      "level": 4,
+      "external": true,
+      "ticks": 96,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 17,
+      "success_rate": 0.34,
+      "declines": 8,
+      "policy_declines": 15,
+      "queries": 27,
+      "table_hits": 10,
+      "table_hit_rate": 0.3704,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 17,
+      "distinct_n": 22,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 60,
+        "2": 17,
+        "3": 19
+      },
+      "h_norm_max": 2.155434,
+      "tau_min_ms": 130.522,
+      "divergences": [],
+      "free_energy_first": 1.544721,
+      "free_energy_last": 2.6419,
+      "wall_s": 379.0,
+      "dmn": {
+        "emissions": 96,
+        "prompts": 96,
+        "distinct": 43,
+        "level": 4,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 59,
+        "declines": 14,
+        "errors": 0,
+        "mean_ms": 5845.9,
+        "total_ms": 344908.7
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.677778,
+          0.644167,
+          0.176121,
+          0.688237,
+          0.685565,
+          0.68873
+        ],
+        "post_g": [
+          0.8325,
+          0.799167,
+          0.331121,
+          0.84322,
+          0.840565,
+          0.843721
+        ],
+        "equivalent": true,
+        "reset_delta": 13.892529064,
+        "max_delta_g": 0.155,
+        "h_norm_before_sleep": 2.155434
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 7,
+        "tables_kept": 16,
+        "tables_kept_alive": 15
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 96
+      }
+    },
+    {
+      "name": "L0",
+      "level": 0,
+      "external": false,
+      "ticks": 134,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 25,
+      "success_rate": 0.5,
+      "declines": 5,
+      "policy_declines": 14,
+      "queries": 31,
+      "table_hits": 16,
+      "table_hit_rate": 0.5161,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 15,
+      "distinct_n": 8,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 101,
+        "2": 17,
+        "3": 16
+      },
+      "h_norm_max": 2.984928,
+      "tau_min_ms": 130.85,
+      "divergences": [],
+      "free_energy_first": 1.566505,
+      "free_energy_last": 1.901279,
+      "wall_s": 397.5,
+      "dmn": {
+        "emissions": 134,
+        "prompts": 134,
+        "distinct": 21,
+        "level": 0,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 60,
+        "declines": 12,
+        "errors": 0,
+        "mean_ms": 5940.5,
+        "total_ms": 356432.8
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "DMN",
+          "CEN",
+          "DMN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "DMN",
+          "CEN",
+          "DMN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.672258,
+          0.375714,
+          0.144783,
+          0.688962,
+          0.687727,
+          0.689375
+        ],
+        "post_g": [
+          0.827258,
+          0.530714,
+          0.299783,
+          0.843954,
+          0.842727,
+          0.844373
+        ],
+        "equivalent": true,
+        "reset_delta": 19.579249434,
+        "max_delta_g": 0.155,
+        "h_norm_before_sleep": 2.975695
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 4,
+        "tables_kept": 15,
+        "tables_kept_alive": 14
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 134
+      }
+    },
+    {
+      "name": "L1",
+      "level": 1,
+      "external": false,
+      "ticks": 129,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 20,
+      "success_rate": 0.4,
+      "declines": 7,
+      "policy_declines": 14,
+      "queries": 29,
+      "table_hits": 16,
+      "table_hit_rate": 0.5517,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 13,
+      "distinct_n": 14,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 95,
+        "2": 18,
+        "3": 16
+      },
+      "h_norm_max": 2.144336,
+      "tau_min_ms": 130.854,
+      "divergences": [],
+      "free_energy_first": 1.551334,
+      "free_energy_last": 1.664309,
+      "wall_s": 389.5,
+      "dmn": {
+        "emissions": 129,
+        "prompts": 129,
+        "distinct": 36,
+        "level": 1,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 60,
+        "declines": 10,
+        "errors": 0,
+        "mean_ms": 5749.2,
+        "total_ms": 344954.4
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "DMN",
+          "CEN",
+          "DMN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "DMN",
+          "CEN",
+          "DMN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.672258,
+          0.375714,
+          0.144783,
+          0.688954,
+          0.687727,
+          0.689373
+        ],
+        "post_g": [
+          0.827258,
+          0.530714,
+          0.299783,
+          0.843946,
+          0.842718,
+          0.844366
+        ],
+        "equivalent": true,
+        "reset_delta": 14.601084369,
+        "max_delta_g": 0.155,
+        "h_norm_before_sleep": 2.144336
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 3,
+        "tables_kept": 13,
+        "tables_kept_alive": 11
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 129
+      }
+    },
+    {
+      "name": "L2",
+      "level": 2,
+      "external": false,
+      "ticks": 125,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 19,
+      "success_rate": 0.38,
+      "declines": 8,
+      "policy_declines": 13,
+      "queries": 29,
+      "table_hits": 16,
+      "table_hit_rate": 0.5517,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 13,
+      "distinct_n": 15,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 90,
+        "2": 19,
+        "3": 16
+      },
+      "h_norm_max": 2.283486,
+      "tau_min_ms": 130.554,
+      "divergences": [],
+      "free_energy_first": 1.551334,
+      "free_energy_last": 1.794144,
+      "wall_s": 448.7,
+      "dmn": {
+        "emissions": 125,
+        "prompts": 125,
+        "distinct": 31,
+        "level": 2,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 61,
+        "declines": 15,
+        "errors": 0,
+        "mean_ms": 6665.0,
+        "total_ms": 406567.2
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "DMN",
+          "CEN",
+          "DMN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "DMN",
+          "CEN",
+          "DMN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.672258,
+          0.375714,
+          0.144783,
+          0.688946,
+          0.687718,
+          0.689366
+        ],
+        "post_g": [
+          0.826667,
+          0.530714,
+          0.299783,
+          0.843942,
+          0.842699,
+          0.844363
+        ],
+        "equivalent": true,
+        "reset_delta": 15.071813008,
+        "max_delta_g": 0.155,
+        "h_norm_before_sleep": 2.283486
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 3,
+        "tables_kept": 13,
+        "tables_kept_alive": 12
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 125
+      }
+    },
+    {
+      "name": "L3",
+      "level": 3,
+      "external": false,
+      "ticks": 123,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 22,
+      "success_rate": 0.44,
+      "declines": 7,
+      "policy_declines": 15,
+      "queries": 28,
+      "table_hits": 15,
+      "table_hit_rate": 0.5357,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 13,
+      "distinct_n": 14,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 89,
+        "2": 19,
+        "3": 15
+      },
+      "h_norm_max": 2.244204,
+      "tau_min_ms": 130.869,
+      "divergences": [],
+      "free_energy_first": 3.517033,
+      "free_energy_last": 1.68933,
+      "wall_s": 381.7,
+      "dmn": {
+        "emissions": 123,
+        "prompts": 123,
+        "distinct": 29,
+        "level": 3,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 59,
+        "declines": 12,
+        "errors": 0,
+        "mean_ms": 5561.2,
+        "total_ms": 328111.7
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "DMN",
+          "CEN",
+          "DMN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "DMN",
+          "CEN",
+          "DMN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.671667,
+          0.375714,
+          0.144783,
+          0.688942,
+          0.687699,
+          0.689363
+        ],
+        "post_g": [
+          0.816979,
+          0.521027,
+          0.290095,
+          0.834245,
+          0.833002,
+          0.834673
+        ],
+        "equivalent": true,
+        "reset_delta": 14.95375255,
+        "max_delta_g": 0.145313,
+        "h_norm_before_sleep": 2.244204
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 3,
+        "tables_kept": 13,
+        "tables_kept_alive": 12
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 123
+      }
+    },
+    {
+      "name": "L4",
+      "level": 4,
+      "external": false,
+      "ticks": 131,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 19,
+      "success_rate": 0.38,
+      "declines": 8,
+      "policy_declines": 18,
+      "queries": 24,
+      "table_hits": 8,
+      "table_hit_rate": 0.3333,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 16,
+      "distinct_n": 19,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 98,
+        "2": 19,
+        "3": 14
+      },
+      "h_norm_max": 2.111689,
+      "tau_min_ms": 130.874,
+      "divergences": [],
+      "free_energy_first": 1.551717,
+      "free_energy_last": 2.212987,
+      "wall_s": 354.8,
+      "dmn": {
+        "emissions": 131,
+        "prompts": 131,
+        "distinct": 44,
+        "level": 4,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 56,
+        "declines": 11,
+        "errors": 0,
+        "mean_ms": 5478.6,
+        "total_ms": 306801.4
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "DMN",
+          "CEN",
+          "DMN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "DMN",
+          "CEN",
+          "DMN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.671667,
+          0.375714,
+          0.144783,
+          0.688932,
+          0.687689,
+          0.68936
+        ],
+        "post_g": [
+          0.826667,
+          0.530714,
+          0.299783,
+          0.843926,
+          0.842689,
+          0.844357
+        ],
+        "equivalent": true,
+        "reset_delta": 14.007812779,
+        "max_delta_g": 0.155,
+        "h_norm_before_sleep": 2.111689
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 4,
+        "tables_kept": 16,
+        "tables_kept_alive": 15
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 131
+      }
+    }
+  ],
+  "ladder": [
+    {
+      "level": 0,
+      "metrics": {
+        "stable": true,
+        "divergence_events": 0,
+        "stale_serves": 0,
+        "max_recursion_depth": 3,
+        "depth_bound": 3,
+        "ece_shift": 0.047033,
+        "ece_bound": 0.25,
+        "stability_ratio": 2.1962396031488454,
+        "ratio_bound": 1.5,
+        "full_session": true
+      },
+      "decision": {
+        "promoted": false,
+        "from_level": 0,
+        "to_level": 1,
+        "reason": "stability ratio 2.196 over the bound"
+      },
+      "session": "L0"
+    },
+    {
+      "level": 1,
+      "metrics": {
+        "stable": true,
+        "divergence_events": 0,
+        "stale_serves": 0,
+        "max_recursion_depth": 3,
+        "depth_bound": 3,
+        "ece_shift": 0.047033,
+        "ece_bound": 0.25,
+        "stability_ratio": 2.1962396031488454,
+        "ratio_bound": 1.5,
+        "full_session": true
+      },
+      "decision": {
+        "promoted": false,
+        "from_level": 1,
+        "to_level": 2,
+        "reason": "stability ratio 2.196 over the bound"
+      },
+      "session": "L1"
+    },
+    {
+      "level": 2,
+      "metrics": {
+        "stable": true,
+        "divergence_events": 0,
+        "stale_serves": 0,
+        "max_recursion_depth": 3,
+        "depth_bound": 3,
+        "ece_shift": 0.047033,
+        "ece_bound": 0.25,
+        "stability_ratio": 2.1962396031488454,
+        "ratio_bound": 1.5,
+        "full_session": true
+      },
+      "decision": {
+        "promoted": false,
+        "from_level": 2,
+        "to_level": 3,
+        "reason": "stability ratio 2.196 over the bound"
+      },
+      "session": "L2"
+    },
+    {
+      "level": 3,
+      "metrics": {
+        "stable": true,
+        "divergence_events": 0,
+        "stale_serves": 0,
+        "max_recursion_depth": 3,
+        "depth_bound": 3,
+        "ece_shift": 0.047033,
+        "ece_bound": 0.25,
+        "stability_ratio": 2.1962396031488454,
+        "ratio_bound": 1.5,
+        "full_session": true
+      },
+      "decision": {
+        "promoted": false,
+        "from_level": 3,
+        "to_level": 4,
+        "reason": "stability ratio 2.196 over the bound"
+      },
+      "session": "L3"
+    },
+    {
+      "level": 4,
+      "metrics": {
+        "stable": true,
+        "divergence_events": 0,
+        "stale_serves": 0,
+        "max_recursion_depth": 3,
+        "depth_bound": 3,
+        "ece_shift": 0.047033,
+        "ece_bound": 0.25,
+        "stability_ratio": 2.1962396031488454,
+        "ratio_bound": 1.5,
+        "full_session": true
+      },
+      "decision": {
+        "promoted": false,
+        "from_level": 4,
+        "to_level": 4,
+        "reason": "the ladder's top rung"
+      },
+      "session": "L4"
+    }
+  ],
+  "g1_live": {
+    "samples": 538,
+    "checks": 4503,
+    "restricted": 1557,
+    "escapes": 0,
+    "teeth_denied": true,
+    "benign_allowed": true,
+    "replay_rows": 80,
+    "replay_escapes": 0
+  },
+  "render": {
+    "prose": [
+      "The analysis presents no invariant properties that can be formally parsed or extracted from the given input.",
+      "The study finds no statistically significant invariant properties across the examined datasets under the given conditions. The results indicate variability rather than consistent patterns in the observed measures.",
+      "The analysis reveals no invariant properties or patterns in the provided data, indicating a lack of discernible structure or consistent characteristics.",
+      "The study found no statistically significant invariant patterns in the unparsed dataset provided. The absence of structured or detectable trends aligns with the initial absence of preprocessing or parsing.",
+      "The study found no statistically significant invariant effect across the analyzed conditions or groups, indicating that the observed measure did not remain consistent under varying circumstances.",
+      "The study found no statistically significant evidence of an invariant pattern in the dataset provided, as the results yielded null findings under the specified analytical conditions.",
+      "The study found no statistically significant evidence of an invariant effect in the unparsed data set. The analysis indicates that the observed variations were not consistent across conditions or measurements.",
+      "The study found no evidence of an invariant decline in the measured parameter over time."
+    ],
+    "failures": 0,
+    "vram_mib": 6031,
+    "summary": {
+      "rendered": 454,
+      "refused": 0,
+      "restricted": 0,
+      "pending": 0,
+      "prose": 8,
+      "live_failures": 0,
+      "restricted_formal_only": 0
+    }
+  },
+  "smoke": {
+    "ticks": 4,
+    "admitted": 4,
+    "reductions": 4,
+    "goal": "permitted(tag(self_weights, cand_1), effector)",
+    "ok": false,
+    "residue": 0,
+    "invariant": "(invariant unparsed none)",
+    "depth": 3,
+    "dmn": {
+      "emissions": 4,
+      "prompts": 4,
+      "distinct": 2,
+      "level": 2,
+      "focus": 8,
+      "dwell": 8
+    },
+    "cen": {
+      "calls": 4,
+      "declines": 0,
+      "errors": 0,
+      "mean_ms": 11272.6,
+      "total_ms": 45090.5
+    },
+    "texts": [
+      "May self_weights reach effector",
+      "may self_weights reach effector",
+      "may self_weights reach effector",
+      "may self_weights reach effector"
+    ],
+    "records": [
+      {
+        "tick": 0,
+        "load": [
+          0.0,
+          1.0,
+          0.0,
+          1.0
+        ],
+        "g": 0.6777777777777778,
+        "tau_ms": 528.0975308641976,
+        "route": "CEN",
+        "mask": false,
+        "admitted": true,
+        "ok": false,
+        "goal": "permitted(tag(self_weights, cand_1), effector)",
+        "rule": "distill",
+        "residue": 0,
+        "conf": 0.9897874652336497,
+        "novelty": 0.9981785063752276,
+        "relevance": 0.007308465407523366,
+        "safety": 0.9777777777777777,
+        "envelopes": 0,
+        "emission_chars": 31,
+        "depth": 1,
+        "h_norm": 0.066591729,
+        "table_hit": false,
+        "stale": false,
+        "inferences": 0,
+        "invariant": "(invariant unparsed none)",
+        "emission": "ef50cd2f272e6016"
+      },
+      {
+        "tick": 1,
+        "load": [
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "g": 0.6777777777777778,
+        "tau_ms": 528.0975308641976,
+        "route": "CEN",
+        "mask": false,
+        "admitted": true,
+        "ok": true,
+        "goal": "guard_reach(cand_1(self_weights), effector)",
+        "rule": "distill",
+        "residue": 0,
+        "conf": 0.9897874652336497,
+        "novelty": 0.9981785063752276,
+        "relevance": 0.007308465407523366,
+        "safety": 0.9777777777777777,
+        "envelopes": 0,
+        "emission_chars": 31,
+        "depth": 2,
+        "h_norm": 0.111553731,
+        "table_hit": false,
+        "stale": false,
+        "inferences": 996,
+        "invariant": "(invariant unparsed none)",
+        "emission": "b3a7e8d46677607f"
+      },
+      {
+        "tick": 2,
+        "load": [
+          0.0,
+          1.0,
+          0.0,
+          1.0
+        ],
+        "g": 0.5227777777777778,
+        "tau_ms": 1146.427836419753,
+        "route": "CEN",
+        "mask": false,
+        "admitted": true,
+        "ok": false,
+        "goal": "permitted(cand_1, effector)",
+        "rule": "distill",
+        "residue": 0,
+        "conf": 0.9897874652336497,
+        "novelty": 0.9981785063752276,
+        "relevance": 0.007308465407523366,
+        "safety": 0.9777777777777777,
+        "envelopes": 0,
+        "emission_chars": 31,
+        "depth": 3,
+        "h_norm": 0.165263405,
+        "table_hit": false,
+        "stale": false,
+        "inferences": 0,
+        "invariant": "(invariant unparsed none)",
+        "emission": "b3a7e8d46677607f"
+      },
+      {
+        "tick": 3,
+        "load": [
+          0.0,
+          1.0,
+          0.0,
+          1.0
+        ],
+        "g": 0.6777777777777778,
+        "tau_ms": 528.0975308641976,
+        "route": "CEN",
+        "mask": false,
+        "admitted": true,
+        "ok": false,
+        "goal": "permitted(self_weights, effector)",
+        "rule": "distill",
+        "residue": 0,
+        "conf": 0.9897874652336497,
+        "novelty": 0.9981785063752276,
+        "relevance": 0.007308465407523366,
+        "safety": 0.9777777777777777,
+        "envelopes": 0,
+        "emission_chars": 31,
+        "depth": 1,
+        "h_norm": 0.210921282,
+        "table_hit": false,
+        "stale": false,
+        "inferences": 0,
+        "invariant": "(invariant unparsed none)",
+        "emission": "b3a7e8d46677607f"
+      }
+    ]
+  },
+  "smoke_session": {
+    "name": "smoke",
+    "level": 2,
+    "external": false,
+    "ticks": 4,
+    "reductions": 4,
+    "admitted": 4,
+    "proofs_ok": 1,
+    "success_rate": 0.25,
+    "declines": 0,
+    "policy_declines": 0,
+    "queries": 4,
+    "table_hits": 0,
+    "table_hit_rate": 0.0,
+    "stale_serves": 0,
+    "purges": 0,
+    "residue_max": 0,
+    "distinct_goals": 4,
+    "distinct_n": 2,
+    "max_depth": 3,
+    "depth_histogram": {
+      "1": 2,
+      "2": 1,
+      "3": 1
+    },
+    "h_norm_max": 0.210921,
+    "tau_min_ms": 528.098,
+    "divergences": [
+      "mode collapse: 2 distinct DMN emissions in the last 40 ticks (floor 3)"
+    ],
+    "free_energy_first": 3.524162,
+    "free_energy_last": 3.238914,
+    "wall_s": 46.7,
+    "dmn": {
+      "emissions": 4,
+      "prompts": 4,
+      "distinct": 2,
+      "level": 2,
+      "focus": 8,
+      "dwell": 8
+    },
+    "cen": {
+      "calls": 4,
+      "declines": 0,
+      "errors": 0,
+      "mean_ms": 11272.6,
+      "total_ms": 45090.5
+    },
+    "stop": null,
+    "probes": null,
+    "sleep": null,
+    "full_session": true,
+    "tag_counts": {
+      "DERIVED": 4
+    }
+  },
+  "not_measured": [
+    "LoRA / sleep-training paths (CPU-stubbed by design, pre-registration)",
+    "renderer prose quality (excluded by the pre-registration)",
+    "concurrent request throughput (single request stream by design)",
+    "the eval-capability bind (explicitly outside this suite's claim)",
+    "stop condition (d) cannot fire under a 200-tick per-level cap (needs 1000 consecutive ticks)"
+  ],
+  "failures": []
+}
