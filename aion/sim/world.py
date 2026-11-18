@@ -802,6 +802,15 @@ class World:
         self._depth_histogram: dict[int, int] = {}
         self._divergence_log: list[str] = []
         self._h_history: list[Any] = []
+        #: The MEMORY ACCESS CLOCK: one bump per waking tick, MONOTONE ACROSS
+        #: SESSIONS. It is what stamps ``Slot.last_access`` (through
+        #: ``wm.tick``, which ``WorkingMemory.retrieve`` hands to
+        #: ``MemoryStore.touch``) and what sleep's ``decay_unaccessed`` measures
+        #: against. It is deliberately not the session-local ``tick``: that one
+        #: restarts at 0 on every ``wake``, so a stamp taken with it would be a
+        #: future value in the next session and ``touch``'s "only advance"
+        #: guard would never fire again.
+        self.access_clock = 0
         self.head_fits = 0
         self.purges = 0
         #: The last attention the relay handed this world (None with no thalamus).
@@ -871,6 +880,15 @@ class World:
         ts = round(tick * TICK_DT, 9)
         epoch = int(self.clock.epoch)
         divergences: list[str] = []
+
+        # The memory access clock is advanced BEFORE this tick can retrieve, so
+        # every slot the reduction touches is stamped with the tick that touched
+        # it. Without this the working memory's counter stayed at 0 for the life
+        # of the process, ``MemoryStore.touch``'s "only advance when larger" guard
+        # never fired, and sleep's decay hit EVERY slot on EVERY cycle (the blind
+        # decay the drain gate found). See ``access_clock`` in __init__.
+        self.access_clock += 1
+        self.wm.tick = self.access_clock
 
         # 0. the sensory edge: input reaches the loop ONLY here, as a stimulus
         line = self.seeded_dmn.lines[tick % len(self.seeded_dmn.lines)] if self.seeded_dmn.lines else f"tick {tick}"
@@ -1162,6 +1180,16 @@ class World:
         count = int(ticks if ticks is not None else self.config.ticks)
         self.session += 1
         self.day = []
+        # The states are reset HERE, at exactly the boundary that resets the loads
+        # (``self.day``), because ``online_head_fit`` pairs them: it stacks
+        # ``_h_history`` against ``_load_history()``, and that is the CURRENT
+        # session's loads. A history that outlived the session paired session-N
+        # states with session-N+1 loads, so from the second session on the ridge
+        # solve fitted misaligned pairs (MEASURED: that fit moved the F level
+        # +0.5062 where a frozen head moved +0.2558). The head's design is
+        # "the session's own pairs", and the per-session shape is the one the F
+        # trend, the sleep recalibration and the drain gate all read.
+        self._h_history = []
         self._divergence_log = []
         self._sent_goals = set()
         self._depth_histogram = {}
@@ -1216,6 +1244,11 @@ class World:
         is deterministic, and is the accuracy term actually falling DURING a
         session rather than only between sessions -- which is what the free-energy
         trend assertion is about.
+
+        The pairs are SAME-SESSION by construction: ``wake`` resets ``_h_history``
+        where it resets ``self.day``, so the states and the loads handed to the
+        solve span one session. A longer-lived history paired old states with the
+        current session's loads, which is the mispairing the drain gate measured.
         """
 
         if len(self._h_history) < 4:

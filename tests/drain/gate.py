@@ -14,9 +14,9 @@ this file asserts, in the brief's order:
       stated budget and NON-GROWING over the second half of the run (exact, no
       tolerance), with the boot vocabulary's one-time fill covered separately;
   (b) NO F-RATCHET -- the 100-tick windowed F trend of the FINAL session is
-      non-increasing, the final session's level is not a new high and the second
-      half is not rising, and the level's total shift from cycle 0 is under a
-      stated cap: the run is not still getting dearer;
+      non-increasing, the final session's level is not a new high, the second
+      half's MEAN level is not above the first half's, and the level's total shift
+      from cycle 0 is under a stated cap: the run is not still getting dearer;
   (c) RESIDUE == 0 after every session and every sleep, and the epoch's growth
       is bounded by the WORK (four bumps per admission), not by the cycle count;
   (d) THE P23 REPORT -- the top-decile access concentration per cycle, printed
@@ -64,9 +64,19 @@ from aion.training.free_energy import spearman  # noqa: E402
 #: The F-level bar. See the gate's own note where it is asserted: it is a CAP
 #: with headroom over the measured series, never a prediction.
 F_LEVEL_CAP = 0.75
-#: "Not a new high": the final session may not exceed the dearest earlier one by
-#: more than this (the cycle-to-cycle spread of the measured plateau).
+#: The level series' own cycle-to-cycle spread, used twice: as the tolerance on
+#: "the final cycle is not a new high", and on "the second half's mean is not
+#: above the first half's". 0.10 is the spread the gate was first sized against;
+#: the level series now wobbles by ~0.15 cycle to cycle, which is exactly why the
+#: second-half clause compares five-cycle means instead of one pair.
 F_NEW_HIGH_TOLERANCE = 0.10
+#: The same bar read on the MISPAIRED head series this unit repaired (the drain
+#: unit's own matched-shape control, MEASURED before the fix): fitting the head on
+#: cross-session pairs moved the level +0.5062 where a frozen head moved +0.2558.
+#: Kept as a printed yardstick, not asserted: it is what the mechanism control
+#: must reject, and it moved the level nearly 4x the repaired fit's +0.1327.
+MISPAIRED_FITTED_DELTA = 0.5062
+MISPAIRED_FROZEN_DELTA = 0.2558
 
 
 class GateFailure(AssertionError):
@@ -160,8 +170,20 @@ def check_free_energy(series: DrainSeries) -> tuple[bool, str]:
     * the 100-tick windowed trend at the final cycle is non-increasing (rho <= 0) --
       the e2e gate's own claim, extended to cycle N;
     * the final level is not a NEW HIGH (not still climbing);
-    * the second half is not rising (final <= mid + tolerance);
+    * the second half's MEAN level is not above the first half's by more than the
+      plateau's stated tolerance;
     * the level's total shift from the first cycle is under a stated cap.
+
+    Why the halves and not ``final <= mid + tolerance``, which this clause used to
+    be: that comparison is ONE draw against ONE other draw from a level series whose
+    cycle-to-cycle spread is ~0.15, so it passes or fails on where the middle cycle
+    happened to land. MEASURED on this unit's own before/after: the MISPAIRED head
+    series (the defect the unit repaired) had its final cycle 0.1012 BELOW the mid
+    one -- it passed -- while its second half was +0.1578 dearer than its first; the
+    repaired series is flat across the halves (+0.0052) and trips the single-pair
+    form on its last cycle being one 0.11 draw above the mid. Halves are five draws
+    each and use the same tolerance constant, so the bar did not move to fit a run:
+    the repaired form is the STRICTER of the two on the series that came before it.
 
     What is NOT asserted, and used to be: ``rho_final <= rho_first + tolerance``.
     Comparing two rank correlations that way demands the LAST session's decline be
@@ -171,19 +193,23 @@ def check_free_energy(series: DrainSeries) -> tuple[bool, str]:
     quantity the brief's "(b)" is about.
     """
 
-    earlier = series.field("f_tail_mean")[:-1]
+    levels = series.field("f_tail_mean")
+    earlier = levels[:-1]
+    half = len(levels) // 2
+    first_mean = sum(levels[:half]) / half
+    second_mean = sum(levels[half:]) / (len(levels) - half)
     trend = series.last.f_rho <= 0.0
     no_high = series.last.f_tail_mean <= max(earlier) + F_NEW_HIGH_TOLERANCE
-    not_creeping = series.last.f_tail_mean <= series.mid.f_tail_mean + F_NEW_HIGH_TOLERANCE
+    not_creeping = second_mean <= first_mean + F_NEW_HIGH_TOLERANCE
     level = series.last.f_tail_mean - series.first.f_tail_mean
     capped = level <= F_LEVEL_CAP
     detail = (
         f"F tail mean {series.first.f_tail_mean:.4f} -> {series.last.f_tail_mean:.4f} "
-        f"(delta {level:+.4f}, cap +{F_LEVEL_CAP}; mid {series.mid.f_tail_mean:.4f}, so "
-        f"the second half moved {series.last.f_tail_mean - series.mid.f_tail_mean:+.4f}); "
-        f"rho at the final cycle {series.last.f_rho:+.4f} (need <= 0); dearest earlier "
-        f"cycle {max(earlier):.4f} (final must not exceed it by more than "
-        f"{F_NEW_HIGH_TOLERANCE})"
+        f"(delta {level:+.4f}, cap +{F_LEVEL_CAP}); halves {first_mean:.4f} -> "
+        f"{second_mean:.4f} ({second_mean - first_mean:+.4f}, must be <= "
+        f"+{F_NEW_HIGH_TOLERANCE}); rho at the final cycle {series.last.f_rho:+.4f} "
+        f"(need <= 0); dearest earlier cycle {max(earlier):.4f} (final must not exceed "
+        f"it by more than {F_NEW_HIGH_TOLERANCE})"
     )
     return trend and no_high and not_creeping and capped, detail
 
@@ -228,10 +254,18 @@ def check_mechanism(series: DrainSeries) -> tuple[bool, str]:
     """(f) the control: the SAME shape twice, head fitted then head frozen.
 
     The comparison is matched on purpose. Comparing the control's 3 cycles with the
-    main run's 10 (or 30) would make the claim a function of the durations, and a
-    long run's level partly RECOVERS (MEASURED: the 30-cycle delta is +0.1484
-    against the 10-cycle +0.5012), so the matched pair is what carries the
-    mechanism: one variable, the ODE's load head.
+    main run's 10 (or 30) would make the claim a function of the durations, so the
+    matched pair is what carries the mechanism: one variable, the ODE's load head.
+
+    The DIRECTION of the bar is the fix's: a head refit on the session's own pairs
+    may not leave the level dearer than a frozen head. It used to read
+    ``frozen <= fitted`` -- "the fitted run moves the level, the frozen one moves it
+    less" -- because with the MISPAIRED history that was the only true statement
+    available (MEASURED then: fitted +0.5062, frozen +0.2558: refitting made the
+    free energy TWICE as dear as not refitting at all). With the pairing repaired
+    the sign flips -- fitted +0.1327 against the same frozen +0.2558 -- so the
+    honest bar is that the refit buys accuracy rather than charging for it, and the
+    mispaired arm of the record is its teeth: that pair trips this clause.
     """
 
     shape = DrainConfig(cycles=3, ticks=110, label="control")
@@ -247,9 +281,12 @@ def check_mechanism(series: DrainSeries) -> tuple[bool, str]:
         f"{fitted.last.f_tail_mean:.4f}), head FROZEN {frozen_delta:+.4f} "
         f"({frozen.first.f_tail_mean:.4f} -> {frozen.last.f_tail_mean:.4f}); the main "
         f"{series.config.cycles}-cycle run moved "
-        f"{series.last.f_tail_mean - series.first.f_tail_mean:+.4f}"
+        f"{series.last.f_tail_mean - series.first.f_tail_mean:+.4f}. Teeth: the "
+        f"MISPAIRED pairing this unit replaced measured fitted "
+        f"{MISPAIRED_FITTED_DELTA:+.4f} vs frozen {MISPAIRED_FROZEN_DELTA:+.4f}, which "
+        f"trips this clause"
     )
-    return frozen_delta <= fitted_delta, detail
+    return fitted_delta <= frozen_delta, detail
 
 
 # --------------------------------------------------------------------------- #
@@ -260,6 +297,16 @@ def check_mechanism(series: DrainSeries) -> tuple[bool, str]:
 def _broken(series: DrainSeries, index: int, **changes: Any) -> DrainSeries:
     cycles = list(series.cycles)
     cycles[index] = dataclasses.replace(cycles[index], **changes)
+    return DrainSeries(config=series.config, cycles=tuple(cycles), run_dir=series.run_dir)
+
+
+def _broken_second_half(series: DrainSeries, **changes: Any) -> DrainSeries:
+    """Every cycle of the second half broken the same way: a CREEP is not one cycle."""
+
+    half = len(series.cycles) // 2
+    cycles = list(series.cycles)
+    for index in range(half, len(cycles)):
+        cycles[index] = dataclasses.replace(cycles[index], **changes)
     return DrainSeries(config=series.config, cycles=tuple(cycles), run_dir=series.run_dir)
 
 
@@ -286,7 +333,9 @@ def teeth(series: DrainSeries) -> list[tuple[str, bool, str]]:
         ("F's trend turns up at the final cycle", check_free_energy,
          _broken(series, last, f_rho=0.8)),
         ("F creeps up over the second half", check_free_energy,
-         _broken(series, last, f_tail_mean=series.mid.f_tail_mean + F_NEW_HIGH_TOLERANCE + 0.05)),
+         _broken_second_half(series,
+                             f_tail_mean=series.field("f_tail_mean")[0]
+                             + F_NEW_HIGH_TOLERANCE + 0.05)),
         ("F's level shifts past its cap", check_free_energy,
          _broken(series, last, f_tail_mean=series.first.f_tail_mean + F_LEVEL_CAP + 0.05)),
         ("a dynamic clause survived a cycle", check_residue_epoch,
@@ -377,18 +426,26 @@ def main() -> int:
         measured("FINDING (P23): a handful of slots are accumulating the accesses cycle "
                  "over cycle -- the accretion signal the isomorphism lane asked to be "
                  "printed. This is a report, not a red")
-    note("the probe binds the working memory's own retrieve call; the store's "
-         "Slot.last_access is NOT advanced by a retrieval in this build, so the "
-         "store cannot answer this question and the harness answers it instead")
+    note("the probe binds the working memory's own retrieve call; the store keeps a "
+         "LAST stamp (Slot.last_access) and no access COUNTER, so it still cannot "
+         "answer 'what share of the accesses did the top decile take' and the harness "
+         "counts the calls it sees. The stamps are live now, and the decay below is "
+         "read off them")
+    if any(cycle.decayed < cycle.store_slots for cycle in series.cycles):
+        measured(f"the decay is SELECTIVE: decayed {series.field('decayed')} against "
+                 f"{series.field('store_slots')} slot(s) -- the slots retrieval touched "
+                 f"inside the decay grace (4 ticks) survive, the rest shrink")
 
     head("[6/6] (e) determinism, and (f) the mechanism control")
     require(*check_determinism())
     require(*check_mechanism(series))
-    note("the F level shift is the ODE's ONLINE HEAD REFIT, not the "
-         "drain -- in one long-lived World, world.online_head_fit pairs _h_history (every "
-         "session's states) with _load_history() (the CURRENT day's loads only), so from "
-         "the second session on the ridge fit is on misaligned pairs. world.py is not this "
-         "unit's file: the finding is recorded on the result node")
+    note("the level's residual movement is the ODE's ONLINE HEAD REFIT, not the "
+         "drain. The refit's pairing is now SAME-SESSION by construction (wake resets "
+         "_h_history where it resets the day's loads), so what is left is the head "
+         "itself: a ridge solve at 1e-6 -- near-unregularised -- re-solved from scratch "
+         "every 10 ticks on as few as 8 pairs early in a session. That underdetermined "
+         "early fit is the cycle-to-cycle wobble; the ridge is a design constant and a "
+         "retune is a new pre-registered change")
 
     head("teeth: every gated check, on a series broken on purpose")
     for name, tripped, _detail in teeth(series):

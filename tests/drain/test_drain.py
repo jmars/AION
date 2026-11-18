@@ -123,6 +123,17 @@ def test_the_free_energy_check_rejects_a_ratchet_but_allows_a_plateau():
         DrainSeries(config=plateau.config, cycles=tuple(creep))
     )[0]
 
+    # a second half that is uniformly dearer, where no single cycle is a new high:
+    # only the halves clause can see this one (that is why it exists)
+    heavy = list(plateau.cycles)
+    for index in range(len(heavy) // 2, len(heavy)):
+        heavy[index] = dataclasses.replace(heavy[index],
+                                           f_tail_mean=2.0 + gate.F_NEW_HIGH_TOLERANCE + 0.05)
+    heavy_series = DrainSeries(config=plateau.config, cycles=tuple(heavy))
+    assert heavy_series.last.f_tail_mean <= max(
+        heavy_series.field("f_tail_mean")[:-1]) + gate.F_NEW_HIGH_TOLERANCE
+    assert not gate.check_free_energy(heavy_series)[0]
+
     # the level shift itself, past its cap (the first cycle far lower)
     shifted = list(plateau.cycles)
     shifted[0] = dataclasses.replace(shifted[0], f_tail_mean=1.0)
@@ -212,3 +223,86 @@ def test_the_long_mode_is_an_env_shape_and_not_a_second_code_path(monkeypatch):
     long_config = DrainConfig.from_env()
     assert long_config.cycles > DrainConfig().cycles
     assert long_config.label == "long"
+
+
+# --------------------------------------------------------------------------- #
+# The two defects this gate found, at the grain that keeps them dead
+# --------------------------------------------------------------------------- #
+
+
+def _world(ticks: int, prefix: str):
+    from aion.sim.world import SimConfig, World
+
+    return World(SimConfig(ticks=ticks, level=2), state_dir=tempfile.mkdtemp(prefix=prefix))
+
+
+def test_the_head_history_spans_exactly_one_session():
+    """F1: the refit's states and its loads are reset at the SAME boundary.
+
+    ``online_head_fit`` pairs ``_h_history`` with ``_load_history()``, and that is
+    the CURRENT session's loads. A state history that outlives the session pairs
+    session-N states with session-N+1 loads, and the ridge solve then fits
+    misaligned pairs (the mispairing the drain gate measured). The invariant is
+    structural and cheap: after a wake of N ticks BOTH histories hold N ticks, not
+    N times the session count.
+    """
+
+    import asyncio
+
+    with _world(24, "aion-head-pair-") as world:
+        first = asyncio.run(world.wake(24))
+        assert first.ticks == 24
+        assert len(world._h_history) == 24, "the states were not the session's own"
+        assert len(world.day) == 24
+        fit = world.online_head_fit()
+        assert fit["samples"] <= 24 - 1, f"the fit used {fit['samples']} pair(s)"
+
+        asyncio.run(world.wake(24))
+        assert len(world._h_history) == 24, (
+            "the state history outlived the session: the next session's fit would "
+            "pair old states with new loads"
+        )
+        assert len(world.day) == 24
+        second = world.online_head_fit()
+        assert second["samples"] <= 24 - 1
+        assert second["fits"] > fit["fits"]
+
+
+def test_the_access_clock_stamps_retrievals_and_the_decay_reads_it():
+    """F2: ``Slot.last_access`` advances, so decay hits the UNACCESSED slots only.
+
+    Before this, ``WorkingMemory.tick`` stayed 0 for the life of the process, so
+    ``touch``'s "only advance when larger" guard never fired and ``decay_unaccessed``
+    decayed every slot on every cycle. The clock is monotone across sessions on
+    purpose: a session-local one would make the stamps future values next session.
+    """
+
+    import asyncio
+
+    with _world(24, "aion-access-") as world:
+        world.curriculum.ingest(world.store, level=2, epoch=0)
+        asyncio.run(world.wake(24))
+        assert world.wm.tick == world.access_clock == 24
+        assert any(slot.last_access > 0 for slot in world.store), \
+            "no retrieval stamped a slot: the decay is blind again"
+
+        clock_after_first = world.access_clock
+        asyncio.run(world.wake(24))
+        assert world.access_clock == 2 * 24, "the access clock restarted with the session"
+        assert world.access_clock > clock_after_first
+
+        # The grace window is read AFTER the sleep: the replay step runs real
+        # reductions, and its retrievals stamp slots too; decay never writes a stamp,
+        # so the stamps read here are exactly the ones the decay measured.
+        sleep = world.sleep()
+        spared = [slot.id for slot in world.store
+                  if world.access_clock - slot.last_access <= 4]
+        assert spared, "nothing was accessed inside the grace window"
+        assert sleep.decayed == len(world.store) - len(spared), (
+            f"decayed {sleep.decayed} of {len(world.store)} with {len(spared)} slot(s) "
+            f"inside the grace window: the decay is not reading the stamps"
+        )
+        assert sleep.decayed < len(world.store), "every slot still decayed at once"
+        survivors = [slot for slot in world.store if slot.id in set(spared)]
+        assert all(slot.priority == pytest.approx(1.0) for slot in survivors), \
+            "a slot accessed inside the grace window was shrunk anyway"

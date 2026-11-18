@@ -57,11 +57,15 @@ HONEST LIMITS, stated because a reader will look for them:
 
 * the CPU tier is the tier this runs: fixture DMN, deterministic CEN, the Lean
   insertion guard, no network, no model endpoint, no GPU;
-* ``Slot.last_access`` is NOT advanced by a retrieval in this build (the working
-  memory's own tick counter stays 0), so ``decay_unaccessed`` decays EVERY slot
-  on every cycle -- a uniform shrink, not an access-based drain. The harness
-  measures the concentration itself (by binding the retrieval the world already
-  calls) rather than reading it off the store, and says so where it prints;
+* ``Slot.last_access`` is stamped by the working memory's own ACCESS clock (one
+  bump per waking tick, monotone across sessions: ``world.access_clock`` handed
+  to ``WorkingMemory.retrieve``), so ``decay_unaccessed`` now shrinks only the
+  slots nothing has touched inside the grace window -- the access-based drain the
+  design states. At ``decay_grace=4`` against a 220-tick session that still leaves
+  most slots outside the window (MEASURED: 8-22 of 29-36 per cycle), so the decay
+  remains a broad shrink; the constant is the sleep cycle's, untouched here. The
+  concentration measure stays the harness's because the store keeps a last stamp
+  and no access COUNT;
 * the telemetry log's primary key is the SESSION-LOCAL tick number, so cycle
   N+1's rows REPLACE cycle N's: the database's size is flat because the log is
   overwritten, not because it is compacted. Reported, not asserted green.

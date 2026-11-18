@@ -475,8 +475,14 @@ class SleepCycle:
             promoted, replayed, verified = self._replay(ctx)
 
             # 5. decay + regularisation
+            # The clock is the working memory's ACCESS clock (one bump per waking
+            # tick, monotone across sessions), not ``ctx.tick``: that one is the
+            # day index and restarts every session, so measuring a slot's stamp
+            # against it is meaningless after the first cycle -- and with no stamp
+            # ever taken it decayed every slot every cycle.
             decayed = ctx.store.decay_unaccessed(
-                ctx.tick, grace=self.decay_grace, factor=self.decay_factor
+                int(ctx.working_memory.tick), grace=self.decay_grace,
+                factor=self.decay_factor,
             )
             regularisation = self._regularise(ctx)
 

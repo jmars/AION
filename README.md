@@ -294,22 +294,22 @@ keep set, promoted-keep count, bus occupancy — which must be flat, and the
 grow by design and is only bounded.
 
 MEASURED, the last full run (10 cycles × 220 ticks, the e2e's per-cycle budget;
-the whole gate is 102–189 s depending on host load; the full series is dumped to
+the whole gate is 98–189 s depending on host load; the full series is dumped to
 the run directory and its digest is the whole run's identity — identical across
 three separate processes):
 
-| cycle | VAE slots | tables tracked / kept | promoted-keep | envelopes/tick | epoch | F tail-100 mean | F ρ | P23 top-decile |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 | 29 | 16 / 16 | 5 | 6.18 | 24 → 37 | 1.8715 | −0.842 | 0.166 |
-| 1 | 34 | 16 / 16 | 6 | 4.36 | 43 → 54 | 2.5274 | −0.370 | 0.226 |
-| 2 | 35 | 16 / 16 | 6 | 5.36 | 72 → 83 | 2.3170 | +0.152 | 0.203 |
-| 3 | 35 | 16 / 16 | 7 | 5.98 | 109 → 118 | 2.1557 | −0.467 | 0.198 |
-| 4 | 36 | 16 / 16 | 7 | 5.13 | 124 → 141 | 2.1631 | −0.624 | 0.188 |
-| 5 | 36 | 16 / 16 | 7 | 5.36 | 155 → 172 | 2.4740 | −0.855 | 0.192 |
-| 6 | 36 | 16 / 16 | 7 | 5.71 | 190 → 199 | 2.3105 | +0.212 | 0.195 |
-| 7 | 36 | 16 / 16 | 7 | 5.53 | 215 → 232 | 2.3528 | −0.261 | 0.197 |
-| 8 | 36 | 16 / 16 | 7 | 5.51 | 256 → 265 | 2.3138 | −0.697 | 0.196 |
-| 9 | 36 | 16 / 16 | 7 | 5.82 | 297 → 306 | 2.3728 | −0.612 | 0.196 |
+| cycle | VAE slots | slots decayed | tables tracked / kept | promoted-keep | envelopes/tick | epoch | F tail-100 mean | F ρ | P23 top-decile |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 29 | 8 | 16 / 16 | 5 | 6.18 | 24 → 37 | 1.8715 | −0.842 | 0.166 |
+| 1 | 34 | 13 | 16 / 16 | 6 | 4.36 | 43 → 54 | 2.0826 | −0.164 | 0.229 |
+| 2 | 35 | 21 | 16 / 16 | 6 | 5.36 | 72 → 83 | 1.6541 | −0.261 | 0.206 |
+| 3 | 35 | 20 | 16 / 16 | 7 | 5.98 | 109 → 118 | 1.8221 | −0.091 | 0.208 |
+| 4 | 36 | 20 | 16 / 16 | 7 | 5.13 | 124 → 141 | 1.7013 | −0.249 | 0.202 |
+| 5 | 36 | 22 | 16 / 16 | 7 | 5.36 | 155 → 172 | 1.8347 | −0.879 | 0.204 |
+| 6 | 36 | 18 | 16 / 16 | 7 | 5.71 | 190 → 199 | 1.7726 | −0.055 | 0.204 |
+| 7 | 36 | 22 | 16 / 16 | 7 | 5.53 | 215 → 232 | 1.8177 | +0.576 | 0.208 |
+| 8 | 36 | 22 | 16 / 16 | 7 | 5.51 | 256 → 265 | 1.7851 | −0.576 | 0.207 |
+| 9 | 36 | 18 | 16 / 16 | 7 | 5.82 | 297 → 306 | 1.9475 | −0.442 | 0.208 |
 
 **Verdict: the working set is FLAT.** The store fills to 36 in the first four
 cycles (29 ingested + the 7 promoted ground facts) and then adds nothing: the
@@ -320,48 +320,61 @@ epoch grows with the *work* (≤ 4 bumps per admission; 282 total over 1372
 admissions) and not with the cycle count, and residue is 0 after every session and
 every sleep.
 
-Four findings, all MEASURED, none of them smoothed:
+Four findings, all MEASURED, none of them smoothed. Findings 1 and 2 were the
+gate's verdict on the build it was written for; the follow-up unit repaired both,
+the table above is the repaired series, and each finding says what it measured
+before and what is left.
 
-1. **F does not ratchet; its LEVEL shifts once, by +0.50, and then RECOVERS.** The
-   gate asserts what the drain can be held to — the final session's 100-tick trend
-   is non-increasing (−0.61), the final level is not a new high (2.373 < the
-   dearest cycle's 2.527), the second half is not rising, and the shift is inside
-   a stated +0.75 cap. It does **not** assert the level returns to cycle 0's, and
-   says so where it prints. The shift itself is transient: over **30** cycles the
-   delta is **+0.1484** and the level series ends at 2.0200, below cycle 1's
-   2.5274 — a level that comes back down is a step, not a ratchet. (An earlier
-   version of this clause also demanded `rho_final ≤ rho_first + 0.25`; that
-   comparison asks the last session's decline to be no shallower than the first's,
-   which a run whose F is already flat cannot supply, and it was dropped rather
-   than tuned — the level series carries the ratchet claim.) The mechanism is
-   measured by the gate's own matched-shape control: 3 × 110 ticks with the ODE's
-   load head fitted moves the level **+0.5062**, with it frozen **+0.2558**; at the
-   full 220-tick shape the frozen series moves **−0.0997** (3 × 220, measured
-   separately and recorded on the result node). Cause: in one long-lived `World`,
-   `online_head_fit` pairs `_h_history` (every session's states, never reset) with
-   `_load_history()` (the **current day's** loads only), so from the second session
-   on the ridge fit is on misaligned pairs. `world.py` is not this unit's file —
-   the finding is recorded, not patched, and a fix is a new pre-registered change.
-2. **The decay fires but is blind.** `Slot.last_access` is never advanced by a
-   retrieval in this build (`WorkingMemory.tick` stays 0 and `touch` only advances
-   on a larger tick), so `decay_unaccessed` decays *every* slot on *every* cycle —
-   29/29 … 36/36, a uniform multiplicative shrink of value and priority, not an
-   access-based drain. The store therefore cannot answer the P23 question, and the
-   harness answers it instead by binding the working memory's own `retrieve` call.
-3. **P23 concentration: flat at ten cycles, RISING at thirty — the accretion
-   signal, printed and not gated.** Over ten cycles the top decile of slots takes
-   0.166 → 0.196 of all accesses (ρ −0.07, after the store stops growing
-   0.188–0.197). Over thirty it climbs monotonically from **0.196 (cycle 9) to
-   0.236 (cycle 29), ρ +0.90**, and the busiest three slots are always the same
-   two promoted ground facts and one corpus slot (`promoted-7a0421bd2923`,
-   `promoted-37d1ecf97fed`, `L2-0-0015`), whose counts grow linearly with the
-   accesses. That is exactly the shape the isomorphism lane's P23 law says to
-   report: as the store stops growing while accesses keep flowing, a handful of
-   slots hoovers a slowly rising share. It is not a red here — the standing ruling
-   is that gravity may act on rate but never on selection, and the report is what
-   makes the next decision (a rate-shaped lever) possible. The gate prints the
-   top-decile share and the busiest slots every cycle, with a verdict, and asserts
-   nothing about them.
+1. **F does not ratchet, and the +0.50 level step is gone.** The gate asserts what
+   the drain can be held to — the final session's 100-tick trend is non-increasing
+   (−0.44), the final level is not a new high (1.948 against the dearest cycle's
+   2.083), the second half's **mean** level is not above the first half's (+0.005),
+   and the level's total shift is inside a stated +0.75 cap (**+0.076**, where the
+   pre-fix series moved +0.5012). It does not assert the level returns to cycle 0's.
+   **Fixed:** the shift was the ODE's online head refit pairing `_h_history` (every
+   session's states, never reset) with `_load_history()` (the **current day's**
+   loads only), so from the second session on the ridge solve fitted misaligned
+   pairs — a frozen head at the matched shape moved the level +0.2558 where the
+   mispaired fit moved +0.5062. `wake` now resets `_h_history` at the same boundary
+   that resets the day, so the pairs `online_head_fit` sees are one session by
+   construction, and the gate's matched-shape control reads fitted **+0.1327**
+   against the same frozen +0.2558: the refit buys accuracy instead of charging for
+   it. What is LEFT is the head's own noise — a 1e-6 ridge (near-unregularised)
+   re-solved from scratch every 10 ticks on as few as 8 pairs early in a session —
+   which is where the ±0.15 cycle-to-cycle wobble of the level comes from; a ridge
+   retune is a design change, not part of that fix. The second-half clause used to
+   compare the final cycle with the middle one, which is one draw against one draw:
+   it passed the mispaired series **by luck** (final −0.10 below the mid, while its
+   second half was +0.158 dearer than its first), so it now compares the two
+   halves' means at the same tolerance.
+2. **The decay is access-based now — and still broad.** The stamps that
+   `decay_unaccessed` measures were never taken: `WorkingMemory.tick` stayed 0 for
+   the life of the process, so `touch`'s "only advance when larger" guard never
+   fired and **every** slot decayed on **every** cycle (29/29 … 36/36), a uniform
+   multiplicative shrink of value and priority rather than the access-based drain
+   the design states. **Fixed:** the world bumps a memory access clock once per
+   waking tick (monotone **across** sessions on purpose — a session-local clock
+   restarts at 0 and would make its own stamps future values) and hands it to the
+   working memory, whose retrieval stamps each slot it touches; sleep measures the
+   stamps against that clock instead of the day index. MEASURED now: 8–22 of 29–36
+   slots decay per cycle, and the sparing is exactly the grace window (a slot
+   stamped inside the last 4 ticks survives). At `decay_grace=4` against a 220-tick
+   session most slots are still outside the window, so the shrink remains broad —
+   the grace and the factor are the sleep cycle's constants and were **not** tuned.
+3. **P23 concentration: flat at ten cycles, and the fixed decay reads slightly
+   HIGHER than the blind one did — the accretion signal, printed and not gated.**
+   Over ten cycles the top decile takes 0.166 → **0.208** of all accesses (ρ +0.26,
+   flat by the gate's verdict rule; the pre-fix, blind-decay series read 0.166 →
+   0.196 at ρ −0.07). The busiest slots change too: `L2-0-0015` stays first, and
+   `promoted-37d1ecf97fed` / `promoted-61d66cec7a8d` follow it, where the blind
+   build's third slot was `promoted-7a0421bd2923`. That movement is a RESULT of the
+   fix, and it is the shape the standing ruling cares about: a live decay spares what
+   was accessed, the spared slots keep their priority, and priority multiplies the
+   retrieval score — access now feeds selection, which the blind uniform shrink
+   could not do. Gravity acting on **selection** is exactly what P23 forbids; it is
+   reported, never gated, and it is the input the trainable-thalamus unit needs.
+   The gate prints the top-decile share and the busiest slots every cycle, with a
+   verdict, and asserts nothing about them.
 4. **The telemetry log does not grow, and it is not an archive.** 86 KB → 98 KB and
    then flat, because the `ticks` table's primary key is the *session-local* tick
    number: cycle N+1's rows REPLACE cycle N's. So "the log grows by design" is not
@@ -371,9 +384,11 @@ Four findings, all MEASURED, none of them smoothed:
 
 The 30-cycle long mode (`AION_DRAIN_LONG=1`, 450 s) passes the same gate and prints
 what it adds: the store still stops at 36 and never moves again (26 cycles), tables at
-16, promoted-keep at 7, envelopes/tick 6.18 → 5.35, residue 0 throughout — and the
-two series above that only a longer run can show (F's level recovering, P23's
-concentration rising).
+16, promoted-keep at 7, envelopes/tick 6.18 → 5.35, residue 0 throughout — structural
+results the two fixes do not touch. Its F and P23 series (**+0.1484** and 0.196 →
+0.236) were measured on the **pre-fix** build, with the mispaired head and the blind
+decay, and they have NOT been re-taken; the long mode is the first thing to re-run
+before the P23 numbers are used for anything but their direction.
 
 Honest limits: the CPU tier is the tier this runs (fixture DMN, deterministic CEN,
 no endpoint); the budgets are *stated* numbers with headroom over a measured
