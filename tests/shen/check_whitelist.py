@@ -7,13 +7,15 @@ drift, so this check parses the Lean source and compares it against the LIVE
 fork's table (the `primitive-table` op). The gate fails on any difference —
 that is the whole reason the copy is allowed to exist (fork_notes.md patch 2).
 
-It also prints which whitelisted names the fork has no host binding for
-(`number->string`, `string->number`, `feed` — measured), because those are
-runtime `unbound-symbol` refusals, not working calls: fail closed, but a gap the
-integrator should see rather than discover.
+It also prints which whitelisted names the fork cannot bind (`feed`, the ONE —
+measured), because naming one is a runtime `unbound-symbol` refusal, not a
+working call: fail closed, but a gap the integrator should see rather than
+discover. That list is ASSERTED too, not merely printed: `feed` alone is the
+expected gap, so a name that silently loses its binding (or a gap that silently
+appears) is a red here rather than a line nobody reads.
 
-Exit codes: 0 = the sets are equal; 1 = a difference (a real drift); 2 = a file
-or the fork is missing.
+Exit codes: 0 = the sets are equal AND the only unbound name is `feed`; 1 = a
+difference (a real drift); 2 = a file or the fork is missing.
 """
 
 import os
@@ -71,6 +73,12 @@ def main():
     if absent:
         print("no host binding in shen-scheme (a call is `unbound-symbol:<name>`, "
               "never a working call): " + ", ".join(sorted(absent)))
+    expected_absent = {"feed"}
+    if set(absent) != expected_absent:
+        problems.append(
+            f"the fork's unbound names are {sorted(absent)}, expected exactly "
+            f"{sorted(expected_absent)} (the one whitelisted name this backend "
+            "cannot bind — fork_notes.md §2)")
     if problems:
         for problem in problems:
             print(f"FAIL: {problem}", file=sys.stderr)

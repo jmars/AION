@@ -251,7 +251,7 @@ def _main(argv):
         print(json.dumps({"primitive-table": fork.primitive_table()},
                          indent=2, sort_keys=True))
         for name in ("+", "cons", "intern", "set", "value", "eval-kl", "load",
-                     "get-time", "feed", "number->string"):
+                     "get-time", "feed", "n->string"):
             print(json.dumps(fork.resolve(name), sort_keys=True))
     return 0
 

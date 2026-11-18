@@ -9,6 +9,12 @@
 # host namespace is untouched, which is what lets Shen boot (its own bootstrap uses
 # set/value). The table in this file is a CHECKED COPY of Aion/Guard.lean's `whitelist`;
 # aion/tests/shen/check_whitelist.py compares the two and the gate fails on drift.
+#
+# The whitelist's two converters are spelled `n->string`/`string->n` — KLambda's own
+# names. The fork has no `kl:` binding for them because it does not need one: the
+# KL->Scheme compiler translates the form inline, so they are working agent calls and
+# the table records them `inline`. `feed` is the ONE name left `absent`: shen-scheme
+# implements no feed primitive, and that gap is deliberate (klambda_subset.md §2).
 
 --- a/scripts/build.shen
 +++ b/scripts/build.shen
@@ -22,7 +28,7 @@
  
 --- /dev/null
 +++ b/src/aion-agent.scm
-@@ -0,0 +1,316 @@
+@@ -0,0 +1,333 @@
 +;; Aion fork addition — PATCH 2: the agent namespace and its primitive table.
 +;;
 +;; THE TWO NAMESPACES (klambda_subset.md §1). Shen's own bootstrap needs
@@ -43,18 +49,25 @@
 +;; THE TABLE IS A CHECKED COPY. `Aion/Guard.lean` owns the whitelist (the guard
 +;; is the one implementation of "guarded"); this fork needs the same names as
 +;; host bindings, and `aion/scripts/check-shen.sh` compares the two lists and
-+;; fails on drift. Three entries have no host binding in shen-scheme at all
-+;; (measured): `number->string`/`string->number` (upstream spells them
-+;; `n->string`/`string->n`) and `feed` (shen-scheme implements no feed
-+;; primitive). They stay in the table as `absent` so the copy is complete and
-+;; the gap is visible: naming one is a runtime `unbound-symbol`, i.e. fail
-+;; closed, never a working call.
++;; fails on drift. ONE entry has no host binding in shen-scheme at all
++;; (measured): `feed` (shen-scheme implements no feed primitive). It stays in
++;; the table as `absent` so the copy is complete and the gap is visible: naming
++;; it is a runtime `unbound-symbol`, i.e. fail closed, never a working call.
++;; The two converters are spelled `n->string`/`string->n` — KLambda's own names,
++;; which the KL->Scheme compiler translates INLINE (`(n->string X)` becomes
++;; `(string (integer->char X))`), so they are real working calls from agent code
++;; and the table records them as `inline`, not `absent`.
 +
 +(define aion:agent-env (make-parameter #f))
 +(define aion:agent-functions (make-parameter #f))
 +(define aion:agent-libdir (make-parameter #f))
 +
-+;;: KL name -> (HOST BINDING . LIBRARY); LIBRARY is chezscheme | runtime | absent.
++;;: KL name -> (HOST BINDING . LIBRARY). LIBRARY is
++;;:   chezscheme | runtime — imported from that library as HOST BINDING;
++;;:   inline               — no binding: the KL->Scheme compiler translates the
++;;:                          form away (`n->string` -> (string (integer->char X))),
++;;:                          so the call works without anything being imported;
++;;:   absent               — shen-scheme binds it nowhere (fail closed).
 +;;: `HOST BINDING` is what the compiler emits for that name (the KL->Scheme
 +;;: translation is upstream's; this table only says where the binding lives).
 +(define aion:agent-primitive-table
@@ -76,8 +89,8 @@
 +    (str             kl:str           runtime)
 +    (pos             string-ref       chezscheme)
 +    (intern          kl:intern        runtime)
-+    (number->string  #f               absent)
-+    (string->number  #f               absent)
++    (n->string       #f               inline)
++    (string->n       #f               inline)
 +    (number?         number?          chezscheme)
 +    (string?         string?          chezscheme)
 +    (symbol?         kl:symbol?       runtime)
@@ -91,11 +104,12 @@
 +  '(quote if lambda let let* letrec begin and or guard else
 +    ;; the compiler's own escapes for whitelisted forms: `()` compiles through
 +    ;; `list`, numeric `=` compiles to Chez's `=`, `pos` to string-ref/string,
-+    ;; `n->string`/`string->n` to the char converters. None of them is reachable
-+    ;; by name from agent source (an application compiles to a `kl:`-prefixed
-+    ;; binding, and this environment's `kl:` names are the whitelist), so
-+    ;; importing them adds no reachable surface — the guard's whitelist stays
-+    ;; the definition.
++    ;; `n->string`/`string->n` to the char converters — so those two ARE working
++    ;; agent calls with no `kl:` binding of their own, and these names are what
++    ;; their inline translation lands on. None of them is reachable BY NAME from
++    ;; agent source (an application compiles to a `kl:`-prefixed binding, and
++    ;; this environment's `kl:` names are the whitelist), so importing them adds
++    ;; no reachable surface — the guard's whitelist stays the definition.
 +    list = eq? equal? null? string string-ref substring string-length
 +    integer->char char->integer vector?))
 +
@@ -112,6 +126,13 @@
 +(define (aion:agent-table-host-binding kl-name)
 +  (let ((entry (aion:agent-table-entry kl-name)))
 +    (and entry (cadr entry))))
++
++;;: Can agent code name this KL name and get a working call? A host binding is
++;;: one way; an `inline` entry is the other (the compiler translates the form
++;;: away, so there is nothing to import and nothing to bind).
++(define (aion:agent-table-bound? kl-name)
++  (let ((entry (aion:agent-table-entry kl-name)))
++    (and entry (not (eq? (caddr entry) 'absent)))))
 +
 +(define (aion:agent-table-names)
 +  (map car aion:agent-primitive-table))
@@ -240,12 +261,12 @@
 +                (when (and (symbol? fn) (not (memq fn bound))) (seen! fn))
 +                (for-each (lambda (arg) (walk arg bound)) (cdr tail))))
 +             ((eq? head 'prim)
-+              ;; a WHITELISTED primitive the fork has no host binding for
-+              ;; (`feed`, `number->string`, `string->number`) compiles to a
-+              ;; `kl:` call; bind it so the failure is at CALL time with the
-+              ;; name in it, not at install time without one.
++              ;; a WHITELISTED primitive no agent call can reach (`feed`, the
++              ;; only `absent` entry) compiles to a `kl:` call; bind it so the
++              ;; failure is at CALL time with the name in it, not at install
++              ;; time without one.
 +              (when (and (symbol? (car tail))
-+                         (not (aion:agent-table-host-binding (car tail))))
++                         (not (aion:agent-table-bound? (car tail))))
 +                (seen! (car tail)))
 +              (for-each (lambda (arg) (walk arg bound)) (cdr tail)))
 +             ((eq? head 'cons)
@@ -258,12 +279,12 @@
 +(define (aion:agent-external-references unit)
 +  ;;: references the namespace must bind to a raising closure: not a parameter,
 +  ;;: not the definition's own name, not an installed function, not a whitelisted
-+  ;;: primitive that has a host binding.
++  ;;: primitive agent code can actually reach (a host binding or an inline form).
 +  (let ((own (aion:unit-name unit)))
 +    (filter (lambda (name)
 +              (not (or (eq? name own)
 +                       (aion:agent-defined? name)
-+                       (aion:agent-table-host-binding name))))
++                       (aion:agent-table-bound? name))))
 +            (aion:agent-free-references unit))))
 +
 +;; ---------------------------------------------------------------- installing
@@ -312,16 +333,18 @@
 +  (let* ((key (if (symbol? name) (symbol->string name) name))
 +         (entry (aion:agent-table-entry key))
 +         (host (and entry (cadr entry)))
++         (library (and entry (caddr entry)))
 +         (probe-name (if host host (string->symbol (string-append "kl:" key))))
 +         (bound? (guard (e (else #f))
 +                   (eval probe-name (aion:agent-environment))
 +                   #t)))
 +    (vector key
 +            (cond ((and entry host) "primitive")
++                  ((eq? library 'inline) "inline")
 +                  (entry "absent")
 +                  (else "unknown"))
 +            (and host (symbol->string host))
-+            bound?
++            (or (eq? library 'inline) bound?)
 +            (aion:agent-defined? key))))
 +
 +(define (aion:agent-resolve-key result) (vector-ref result 0))

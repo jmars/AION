@@ -184,16 +184,19 @@ Two properties worth naming, both consequences of the design:
 **The table is a CHECKED COPY of `Aion/Guard.lean`'s `whitelist`** (a copy is what
 the spec allows: "generated from it or from a checked copy"). The gate's third
 step parses the Lean source and compares it with the live fork's table —
-26 names on both sides, and any drift is a red. Three of the 26 have **no host
-binding in shen-scheme** (MEASURED, and reported by that check):
-`number->string` and `string->number` (upstream's KL names are `n->string` and
-`string->n`) and `feed` (shen-scheme implements no feed primitive). Naming one of
-those in agent code is an `unbound-symbol:<name>` at call time — fail closed, but
-a real gap between the frozen whitelist and this backend. **For the integrator:**
-if agent code is expected to use them, the fix is a change on either side (a Lean
-whitelist naming `n->string`/`string->n`, or a `feed` implementation in the fork)
-— both are outside this unit's file set by design, because the whitelist is the
-Lean artifact the plan froze.
+26 names on both sides, and any drift is a red. **One of the 26 has no host
+binding in shen-scheme** (MEASURED, and reported by that check): `feed`
+(shen-scheme implements no feed primitive). Naming it in agent code is an
+`unbound-symbol:feed` at call time — fail closed, and the one documented gap
+between the whitelist and this backend. The other two names that used to be in
+that list are gone: the whitelist now spells the converters `n->string` and
+`string->n` (upstream KLambda's own names, a Lean-side rename), and they are
+**working calls** — the KL->Scheme compiler translates them inline
+(`(n->string X)` → `(string (integer->char X))`), so the table records them
+`inline` rather than `absent` and the agent namespace gains two converters.
+**For the integrator:** `feed` stays absent on purpose (it is the Care
+primitive; a fork-side implementation was declined), so agent code must not
+depend on it.
 
 **What reaches the host from agent code** is only what the table binds. A free
 reference the guard allows (it is not banned) but the namespace cannot bind —

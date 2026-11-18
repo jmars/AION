@@ -58,14 +58,17 @@ The authoritative lists are `whitelist` and `banned` in `aion/lean/Aion/Guard.le
     not
     cons  hd  tl
     cn  str  pos  intern
-    number->string  string->number
+    n->string  string->n
     number?  string?  symbol?  cons?
     trap-error
     feed
 
-`feed` is the Care producer: it is how a `knower` value is returned (§4).
-`trap-error` is admitted because it is pure — it catches an error value, it does
-not throw into the host.
+The converters are spelled `n->string`/`string->n` — KLambda's own names for
+number→string and string→number. `feed` is the Care producer: it is how a
+`knower` value is returned (§4), and it is the ONE whitelisted name this
+backend binds nowhere, so naming it is an `unbound-symbol` at call time
+(fail closed; `fork_notes.md` §2). `trap-error` is admitted because it is pure
+— it catches an error value, it does not throw into the host.
 
 **Forbidden (never in the whitelist; refused wherever they appear):**
 

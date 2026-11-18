@@ -77,13 +77,16 @@ be added to the ban list and left in the whitelist by accident. -/
 
 /-- Every primitive an agent-namespace function may call. `feed` is the Care
 producer (see the feed-on-return contract); `trap-error` is the only error
-form the subset admits, because it is pure (it does not throw into the host). -/
+form the subset admits, because it is pure (it does not throw into the host).
+The two converters are spelled `n->string`/`string->n` — upstream KLambda's own
+names, which the backend compiles inline (the names `number->string`/
+`string->number` are Chez's, not KL's, and name nothing here). -/
 def whitelist : List String :=
   [ "+", "-", "*", "/", "mod",
     "<", ">", "<=", ">=", "=",
     "not", "cons", "hd", "tl",
     "cn", "str", "pos", "intern",
-    "number->string", "string->number",
+    "n->string", "string->n",
     "number?", "string?", "symbol?", "cons?",
     "trap-error", "feed" ]
 

@@ -220,11 +220,13 @@ mutated a host global in v1 — is now refused with `reason: "not-a-defun"` whil
 `*pwn*` stays unbound and `(open "/etc/hostname" in)` leaves no port on the fork
 (T7/T8; see `fork_notes.md` §1, "The fail-open hole, closed").
 
-Three whitelist names have no host binding in this backend — `feed`,
-`number->string`, `string->number` (upstream spells them `n->string`/`string->n`,
-and implements no feed primitive). Naming them is an `unbound-symbol` (fail
-closed, never a working call), and the gate's whitelist cross-check prints them
-on every run rather than hiding the gap.
+One whitelist name has no host binding in this backend — `feed` (shen-scheme
+implements no feed primitive). Naming it is an `unbound-symbol` (fail closed,
+never a working call), and the gate's whitelist cross-check prints it on every
+run rather than hiding the gap. The converters used to be in that list; the
+whitelist now spells them `n->string`/`string->n` (upstream KLambda's own
+names), which the compiler translates inline — so those two are working calls
+and the agent namespace has them.
 
 ## The CPU tier and the real tier
 
