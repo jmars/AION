@@ -103,6 +103,7 @@ model endpoint, no container, no GPU, no download.
 | `bash aion/scripts/check-cen.sh` | the axiom core is immutable (11/11 predicates refuse a write); translation coverage/correctness on ≥200 goldens; **residue == 0 after every reduction**, with a deliberate leak proving the check has teeth |
 | `bash aion/scripts/check-regulator.sh` | Venn-Abers ECE ≤ 0.05 per output; the phase plane's monotonicity and veto split; 100k adversarial ticks with zero NaN; tick latency |
 | `bash aion/scripts/check-thalamus.sh` | the event/attention layer: interrupt latency over a seeded corpus (P50/P99), salience ordering over random corpora, arousal scaling, TIMER exactness, ALARM wiring, the vital class OFF and ON, and topology + residue unchanged (it re-runs the golden hash and the loop's edge set) |
+| `bash aion/scripts/check-drain.sh` | **the flat-cost drain gate** (P33/P34): a seeded 10-cycle × 220-tick wake → sleep → wake series, every session booted from the baseline — the working set (VAE slots, tabled-goal inventory and prune keep set, promoted-keep count, envelopes/tick) asserted **bounded and non-growing over the second half**, F asserted not to ratchet, residue == 0 and the epoch bounded by the *work*, the P23 retrieval-concentration report printed per cycle, and a short series re-run to a byte-identical digest |
 | **`bash aion/scripts/check-e2e.sh`** | chains the five gates above it, then wake → sleep → wake, the free-energy trend, G1–G4, M1–M7 — **the Phase-4 pass; it does NOT run the thalamus or shen gates** |
 | `bash aion/scripts/check-shen.sh` | **the live insertion guard**: builds the pinned shen-scheme fork from the committed patch series (first run only; ~6-12 min), then T1–T8 — Shen boots with the patch, a banned primitive is refused AT DEFUN TIME, a clean definition installs and runs through the host bridge, host primitives are absent from the agent namespace, the klambda corpus gets identical verdicts through the live host (13/13 + 21/21), the two namespaces coexist, and a NON-defun form through the door is refused at the seam instead of being host-evaluated. **Conditional** in `check.sh` (see below) |
 | `bash aion/check.sh` | the lane door: every gate in dependency order, nonzero on the first failure |
@@ -275,6 +276,112 @@ escalate it above `EXTERNAL` is **quarantined at intake** rather than crossing
 under a tag the sleep mask does not check; and nothing here has been measured
 against live seats or under concurrency — that is the real tier.
 
+## The flat-cost drain gate — is the working set bounded?
+
+The standing cross-lane law (the isomorphism lane's P33/P34, adopted into this
+lane's plan): a system's self-cost must be **flat in run length**. Decay, prune
+and sleep are the drain; a working set that grows cycle over cycle is the
+no-drain control arm, and it was measured collapsing three ways in the sibling
+lane. The e2e gate reads ONE session; this one reads ten.
+
+`aion/training/drain.py` runs the series (seeded, deterministic, every session
+booted from the baseline file through the shipped `SessionBootstrap`), samples
+the working set mid-session, and records one summary per cycle; the gate
+(`tests/drain/gate.py`) asserts. What it separates, because the brief asks it to
+be said out loud: the **working set** — store slots, tabled-goal inventory, prune
+keep set, promoted-keep count, bus occupancy — which must be flat, and the
+**log** — the telemetry database, the Prolog server's crash-replay log — which may
+grow by design and is only bounded.
+
+MEASURED, the last full run (10 cycles × 220 ticks, the e2e's per-cycle budget;
+the whole gate is 102–189 s depending on host load; the full series is dumped to
+the run directory and its digest is the whole run's identity — identical across
+three separate processes):
+
+| cycle | VAE slots | tables tracked / kept | promoted-keep | envelopes/tick | epoch | F tail-100 mean | F ρ | P23 top-decile |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 29 | 16 / 16 | 5 | 6.18 | 24 → 37 | 1.8715 | −0.842 | 0.166 |
+| 1 | 34 | 16 / 16 | 6 | 4.36 | 43 → 54 | 2.5274 | −0.370 | 0.226 |
+| 2 | 35 | 16 / 16 | 6 | 5.36 | 72 → 83 | 2.3170 | +0.152 | 0.203 |
+| 3 | 35 | 16 / 16 | 7 | 5.98 | 109 → 118 | 2.1557 | −0.467 | 0.198 |
+| 4 | 36 | 16 / 16 | 7 | 5.13 | 124 → 141 | 2.1631 | −0.624 | 0.188 |
+| 5 | 36 | 16 / 16 | 7 | 5.36 | 155 → 172 | 2.4740 | −0.855 | 0.192 |
+| 6 | 36 | 16 / 16 | 7 | 5.71 | 190 → 199 | 2.3105 | +0.212 | 0.195 |
+| 7 | 36 | 16 / 16 | 7 | 5.53 | 215 → 232 | 2.3528 | −0.261 | 0.197 |
+| 8 | 36 | 16 / 16 | 7 | 5.51 | 256 → 265 | 2.3138 | −0.697 | 0.196 |
+| 9 | 36 | 16 / 16 | 7 | 5.82 | 297 → 306 | 2.3728 | −0.612 | 0.196 |
+
+**Verdict: the working set is FLAT.** The store fills to 36 in the first four
+cycles (29 ingested + the 7 promoted ground facts) and then adds nothing: the
+second half is asserted **exactly** frozen (last ≤ mid, no tolerance). The tabled
+inventory sits on the prune's own cap (16 = `keep_tables`), the promoted-keep set
+stops at 7, bus occupancy does not drift (6.18 → 5.82, |last − mid| 0.46), the
+epoch grows with the *work* (≤ 4 bumps per admission; 282 total over 1372
+admissions) and not with the cycle count, and residue is 0 after every session and
+every sleep.
+
+Four findings, all MEASURED, none of them smoothed:
+
+1. **F does not ratchet; its LEVEL shifts once, by +0.50, and then RECOVERS.** The
+   gate asserts what the drain can be held to — the final session's 100-tick trend
+   is non-increasing (−0.61), the final level is not a new high (2.373 < the
+   dearest cycle's 2.527), the second half is not rising, and the shift is inside
+   a stated +0.75 cap. It does **not** assert the level returns to cycle 0's, and
+   says so where it prints. The shift itself is transient: over **30** cycles the
+   delta is **+0.1484** and the level series ends at 2.0200, below cycle 1's
+   2.5274 — a level that comes back down is a step, not a ratchet. (An earlier
+   version of this clause also demanded `rho_final ≤ rho_first + 0.25`; that
+   comparison asks the last session's decline to be no shallower than the first's,
+   which a run whose F is already flat cannot supply, and it was dropped rather
+   than tuned — the level series carries the ratchet claim.) The mechanism is
+   measured by the gate's own matched-shape control: 3 × 110 ticks with the ODE's
+   load head fitted moves the level **+0.5062**, with it frozen **+0.2558**; at the
+   full 220-tick shape the frozen series moves **−0.0997** (3 × 220, measured
+   separately and recorded on the result node). Cause: in one long-lived `World`,
+   `online_head_fit` pairs `_h_history` (every session's states, never reset) with
+   `_load_history()` (the **current day's** loads only), so from the second session
+   on the ridge fit is on misaligned pairs. `world.py` is not this unit's file —
+   the finding is recorded, not patched, and a fix is a new pre-registered change.
+2. **The decay fires but is blind.** `Slot.last_access` is never advanced by a
+   retrieval in this build (`WorkingMemory.tick` stays 0 and `touch` only advances
+   on a larger tick), so `decay_unaccessed` decays *every* slot on *every* cycle —
+   29/29 … 36/36, a uniform multiplicative shrink of value and priority, not an
+   access-based drain. The store therefore cannot answer the P23 question, and the
+   harness answers it instead by binding the working memory's own `retrieve` call.
+3. **P23 concentration: flat at ten cycles, RISING at thirty — the accretion
+   signal, printed and not gated.** Over ten cycles the top decile of slots takes
+   0.166 → 0.196 of all accesses (ρ −0.07, after the store stops growing
+   0.188–0.197). Over thirty it climbs monotonically from **0.196 (cycle 9) to
+   0.236 (cycle 29), ρ +0.90**, and the busiest three slots are always the same
+   two promoted ground facts and one corpus slot (`promoted-7a0421bd2923`,
+   `promoted-37d1ecf97fed`, `L2-0-0015`), whose counts grow linearly with the
+   accesses. That is exactly the shape the isomorphism lane's P23 law says to
+   report: as the store stops growing while accesses keep flowing, a handful of
+   slots hoovers a slowly rising share. It is not a red here — the standing ruling
+   is that gravity may act on rate but never on selection, and the report is what
+   makes the next decision (a rate-shaped lever) possible. The gate prints the
+   top-decile share and the busiest slots every cycle, with a verdict, and asserts
+   nothing about them.
+4. **The telemetry log does not grow, and it is not an archive.** 86 KB → 98 KB and
+   then flat, because the `ticks` table's primary key is the *session-local* tick
+   number: cycle N+1's rows REPLACE cycle N's. So "the log grows by design" is not
+   what happens here — the log silently discards all but the last session. That is
+   a bookkeeping defect outside this unit's file set (recorded on the result node),
+   and it is why the sweep of the working set, not the log's size, is the gate.
+
+The 30-cycle long mode (`AION_DRAIN_LONG=1`, 450 s) passes the same gate and prints
+what it adds: the store still stops at 36 and never moves again (26 cycles), tables at
+16, promoted-keep at 7, envelopes/tick 6.18 → 5.35, residue 0 throughout — and the
+two series above that only a longer run can show (F's level recovering, P23's
+concentration rising).
+
+Honest limits: the CPU tier is the tier this runs (fixture DMN, deterministic CEN,
+no endpoint); the budgets are *stated* numbers with headroom over a measured
+series, not derived from theory, and a change to any component may move them — the
+series is printed on every run so the move is visible; `AION_DRAIN_CYCLES` /
+`AION_DRAIN_TICKS` / `AION_DRAIN_LONG=1` (30 cycles) are the levers, on one code
+path; and ten cycles is a long run for a gate, not a long run for a life.
+
 ## The CPU tier and the real tier
 
 **Runs here (every gate):** the typed bus, the routing guard and its classifier,
@@ -346,12 +453,12 @@ aion/aion/
   interface/{sensory,thalamus}.py     in, and the event relay in front of it
   interface/{renderer,workspace}.py   out, and the typed blackboard
   sleep/cycle.py                     mask, prune, replay, promote, decay, reset
-  training/{free_energy,train_*,curriculum}.py   F, the loops, the ladder
+  training/{free_energy,train_*,curriculum,drain}.py  F, the loops, the ladder, the drain
   sim/world.py                       the stub topology AND the full wiring
   sim/redteam.py                     the adversarial corpus and G1-G4
   telemetry/log.py                   the SQLite per-tick sink
 aion/fixtures/                       committed, seeded, regenerable
-aion/tests/{bus,memory,cen,regulator,lean_guard,e2e,shen,thalamus}/
+aion/tests/{bus,memory,cen,regulator,lean_guard,e2e,shen,thalamus,drain}/
 aion/scripts/check-*.sh              the gates
 ```
 

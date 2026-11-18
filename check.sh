@@ -9,6 +9,8 @@
 #   Phase 4  end-to-end: wake -> sleep -> wake, free energy, G1-G4, M1-M7
 #   Phase 4  thalamus: the event/attention layer (latency, ordering, arousal,
 #            timers, alarms, the vital class, topology + residue unchanged)
+#   Phase 4  drain: the flat-cost gate -- the working set bounded and non-growing
+#            across a long multi-cycle run, no free-energy ratchet, the P23 report
 #
 # Exit status: nonzero on the FIRST failing gate. Nothing is skipped to make the
 # run look green, and nothing here needs the network, a model endpoint, a
@@ -91,6 +93,12 @@ AION_E2E_SKIP_CHAIN=1 gate "Phase 4 end-to-end" scripts/check-e2e.sh
 # loop's golden hash (the topology claim) and then asserts the event/attention
 # layer's own eight claims. Seconds, and it depends on everything above it.
 gate "Phase 4 thalamus"       scripts/check-thalamus.sh
+
+# THE DRAIN GATE IS UNCONDITIONAL AND LAST. It is the lane's longest gate (a
+# seeded 10-cycle series, ~3 minutes: see the script's header for the levers), and
+# it is the one that can only mean something once everything above it is green --
+# a flat working set on a broken loop is not a measurement.
+gate "Phase 4 drain (flat cost)" scripts/check-drain.sh
 
 end=$(date +%s)
 echo
