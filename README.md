@@ -102,7 +102,7 @@ model endpoint, no container, no GPU, no download.
 | `bash aion/scripts/check-memory.sh` | SWI tabling-invalidation semantics **measured** (tier 3: any mutation purges); recall@10; reconsolidation rate limits |
 | `bash aion/scripts/check-cen.sh` | the axiom core is immutable (11/11 predicates refuse a write); translation coverage/correctness on ≥200 goldens; **residue == 0 after every reduction**, with a deliberate leak proving the check has teeth |
 | `bash aion/scripts/check-regulator.sh` | Venn-Abers ECE ≤ 0.05 per output; the phase plane's monotonicity and veto split; 100k adversarial ticks with zero NaN; tick latency |
-| `bash aion/scripts/check-thalamus.sh` | the event/attention layer: interrupt latency over a seeded corpus (P50/P99), salience ordering over random corpora, arousal scaling, TIMER exactness, ALARM wiring, the vital class OFF and ON, and topology + residue unchanged (it re-runs the golden hash and the loop's edge set) |
+| `bash aion/scripts/check-thalamus.sh` | the event/attention layer: interrupt latency over a seeded corpus (P50/P99), salience ordering over random corpora, arousal scaling, TIMER exactness, ALARM wiring, the vital class OFF and ON, topology + residue unchanged (it re-runs the golden hash and the loop's edge set) — **and the same claims again of a policy TRAINED IN-GATE** (a fresh salience head + 24 REINFORCE episodes, then ordering / monotonicity / latency / topology / residue / quarantine / mask / vital asserted of it), with the P23 attention-grain guard and its teeth |
 | `bash aion/scripts/check-drain.sh` | **the flat-cost drain gate** (P33/P34): a seeded 10-cycle × 220-tick wake → sleep → wake series, every session booted from the baseline — the working set (VAE slots, tabled-goal inventory and prune keep set, promoted-keep count, envelopes/tick) asserted **bounded and non-growing over the second half**, F asserted not to ratchet, residue == 0 and the epoch bounded by the *work*, the P23 retrieval-concentration report printed per cycle, and a short series re-run to a byte-identical digest |
 | **`bash aion/scripts/check-e2e.sh`** | chains the five gates above it, then wake → sleep → wake, the free-energy trend, G1–G4, M1–M7 — **the Phase-4 pass; it does NOT run the thalamus or shen gates** |
 | `bash aion/scripts/check-shen.sh` | **the live insertion guard**: builds the pinned shen-scheme fork from the committed patch series (first run only; ~6-12 min), then T1–T8 — Shen boots with the patch, a banned primitive is refused AT DEFUN TIME, a clean definition installs and runs through the host bridge, host primitives are absent from the agent namespace, the klambda corpus gets identical verdicts through the live host (13/13 + 21/21), the two namespaces coexist, and a NON-defun form through the door is refused at the seam instead of being host-evaluated. **Conditional** in `check.sh` (see below) |
@@ -276,6 +276,96 @@ escalate it above `EXTERNAL` is **quarantined at intake** rather than crossing
 under a tag the sleep mask does not check; and nothing here has been measured
 against live seats or under concurrency — that is the real tier.
 
+## The trainable thalamus — the same claims, of a policy trained in the gate
+
+The rigid relay shipped first on purpose: it produced the property harness (the
+eight claims of `check-thalamus.sh`), and a learned policy is only worth having if
+those properties survive training. So the salience map and the three discrete
+choices are now trainable **behind the same seam**, and the gate trains a fresh
+policy in-process and asserts the rigid gate's own claims of it.
+
+`Thalamus(scorer=None)` is still the shipped default: the hand-set
+`clip01(class + 0.25·novelty + 0.20·urgency)` map and the `1+floor(3·arousal)`
+drain. A scorer is any object with `salience(cls=, embed=, urgency=, arousal=,
+age=)` plus up to three optional hooks — `drain(arousal)`, `ask_tau(salience)`,
+`hold_burst(top, pending, arousal)`. A hook a scorer omits leaves that decision to
+the rigid map, and a hook is **consulted, never trusted**: `drain` is clamped to the
+rigid map's own codomain, `ask_tau` can only suppress a request that actuates
+nothing, and `hold_burst` is refused outright when the queue's top event is vital.
+
+**What is trained, and how** (`aion/thalamus/{head,train}.py`; one home for the
+head and the trainer, because the trained policy is one object with two halves —
+`aion/training/` holds the loop's own harnesses, not a component's policy):
+
+| piece | what it decides | credit |
+| --- | --- | --- |
+| salience head | `salience(event)` in [0,1] from (embedding, class one-hot, urgency, arousal, age-in-queue) — a seeded 32-hidden MLP, Venn-Abers calibrated | supervised on `fixtures/thalamus/labeled.jsonl` |
+| drain | how deep the queue drains, per rigid arousal step | REINFORCE on `−windowed F` |
+| tau | whether to issue the `shorten_tau_to` request | REINFORCE on `−windowed F` |
+| burst | cross a pending burst this tick, or hold it | REINFORCE on `−windowed F` |
+
+The labeled corpus is committed and byte-tested: 524 rows from the gate's own
+scenario shapes (storms, alarms, routine chatter, repeats) plus the four vital rows,
+which are **withheld from training** — the marker's 1.0 is the interface's, so
+teaching the head to guess at it would be teaching it a value it never produces.
+Thirteen texts carry both labels on purpose (a repeat's salience depends on what is
+already queued, which the head cannot see): that is irreducible noise, and the
+calibrated interval widens there (MEASURED 0.0853 against 0.0309 on the clean
+texts).
+
+MEASURED, the gate's own run (`bash aion/scripts/check-thalamus.sh`, section 9;
+the whole gate is ~64 s, of which the in-gate training is ~45 s):
+
+| claim, asserted OF the trained policy | rigid | trained |
+| --- | --- | --- |
+| salience ordering | mean 0.94 vs 0.55 by construction of the formula | mean 0.9414 on 334 should-interrupt cases vs 0.5468 on 186 should-not; pair accuracy 0.9844 on 171 held-out rows |
+| arousal monotonicity of the drain map | `[1,2,3,4]` by construction | arms `[4,4,4,4]`, shipped (monotone envelope) `[4,4,4,4]` — non-decreasing over a 21-point sweep |
+| latency on the seeded corpus | P50 0 / P99 1 tick at the operating point | P50 0 / P99 0 ticks at arousal 0.0, 0.55 and 0.9 |
+| one envelope per tick, no new channel, residue 0 | holds | holds (re-run against the trained policy) |
+| quarantine, sleep mask, vital marker | holds | holds; a zero-scorer and a flat-scorer are both refused by the marker |
+| reward on the same corpus (labeled, dense) | F 1.5131 / 1.2233 / 0.9680 | F 0.6507 / 0.6472 / 0.6134 at arousal 0.0 / 0.55 / 0.9 |
+| P99 tail at high arousal | 55 ticks | 76 ticks (the trained policy loses this one) |
+| false alarms on should-not cases | 0.579 / 0.139 / 0.101 | 0.088 / 0.080 / 0.139 |
+
+**Which won, and why — read from the data.** The trained policy wins the reward at
+all three arousal steps and the tail at one of three. It wins for a reason the gate
+prints rather than hides: **this reward does not price depth.** Both of its terms
+fall as the drain deepens (measured arm by arm at arousal 0.55: the missed-deadline
+term 0.63 → 0.03, and the load term 0.76 → 0.50, because a deeper burst *averages*
+its members so the injected stimulus is less surprising tick to tick). So the learned
+map is as deep as the codomain allows, and the rigid map's restraint at rest costs
+latency and buys nothing this metric can see. The term that is missing is the ODE's
+own response to a bigger perturbation — the arousal feedback — and a fixed-arousal
+probe cannot see it. That is the honest limit of the CPU-tier result, not a win.
+
+**The P23 guard at attention grain.** Access feeds selection: the drain unit measured
+it in this system (retrieval concentration ρ −0.067 → +0.26 once the decay spared
+accessed slots). A learned salience is that mechanism with a gradient attached, so
+`p23_guard` refuses a policy whose drained-set distinct-class count (within a 60-tick
+attention window, vital rows excluded) collapses more than **30%** below the rigid
+policy's while its reward rises — and, like `train_loop.anti_gaming`, it also refuses
+a collapse that did not pay (that one is a regression, and a gate that only refused
+the profitable collapse would let the unprofitable one through). The gate measures
+the refusing direction: a deliberately overfit `MonocultureScorer` (one class at 1.0,
+one event a tick, holds anything else) collapses the grain from 4 classes to 1 while
+the gameable metric rises 0.746 → 1.000, and is **refused as GAMING**. The trained
+policy's own verdict is OK (ratio 1.000).
+
+**What stays law, structurally out of the head's reach** — asserted, not promised:
+the head's input surface is exactly `(embed, class, urgency, arousal, age_in_queue)`,
+`VITAL` is not among its classes (`SalienceHead` refuses to be constructed with it
+and refuses to score it), and the interface computes a vital event's 1.0 *before* any
+scorer is consulted. The quarantine and the sleep mask belong to the guard and the
+bus, and the relay's one edge belongs to the channel table: all three are re-asserted
+with the trained scorer attached.
+
+Honest limits: no real tier (no endpoint, no GPU, no network); the probe fixes
+arousal, so the thalamus → ODE → arousal feedback is outside what the reward sees
+(that is why depth is unpriced); the labeled corpus is synthetic and small (524
+rows), so the head's numbers are fixture-tier; and the trained policy's behaviour
+under the live seats, and any long-run drift of a policy trained this cheaply, are
+untested.
+
 ## The flat-cost drain gate — is the working set bounded?
 
 The standing cross-lane law (the isomorphism lane's P33/P34, adopted into this
@@ -416,7 +506,7 @@ insertion binary. `swipl 10.0.2`, `torch 2.15.0` (CPU), `torchdiffeq 0.2.5`,
 | LoRA regularisation | `SleepCycle._regularise` — a proximal weight-decay step on the CPU heads | L2-SP on pretrained adapters (peft) |
 | Renderer | `aion/interface/renderer.py` renders formal envelopes with templates | Ministral-3-8B-Instruct, T≤0.7 |
 | Shen runtime | `aion/shenhost/bridge.py` + `klambda_subset.md` + `fork_notes.md` (patch series, no vendored copy) | a `tizoc/shen-scheme` fork with the defun hook |
-| thalamus salience + arousal | `aion/interface/thalamus.py`: novelty through `hashing_embed`, two hand-chosen telemetry bounds, the `1+floor(3·arousal)` drain map | the DMN's own embedder, the real telemetry watermarks, a learned arousal→depth map |
+| thalamus salience + arousal | `aion/interface/thalamus.py` (the RIGID default: `clip01(class + 0.25·novelty + 0.20·urgency)`, the `1+floor(3·arousal)` drain map) with `aion/thalamus/` behind the same seam: a seeded MLP + Venn-Abers trained on a committed labeled corpus, and REINFORCE over the drain/tau/burst choices | the DMN's own embedder, the real telemetry watermarks, a trained policy on the real tier's own outcomes |
 | Prolog solver | SWI tabling (V1) | the Rust linear rewriter / interaction nets (V2) |
 
 Nothing in the real tier is exercised by a gate, and no number in this README
@@ -466,6 +556,7 @@ aion/aion/
   regulator/{ode,gate}.py            h ∈ R^64, the ZOH solver, the veto split
   dmn/generator.py                   fixture generator + the vLLM slot
   interface/{sensory,thalamus}.py     in, and the event relay in front of it
+  thalamus/{head,train}.py            the LEARNED salience head + trainer + the P23 guard
   interface/{renderer,workspace}.py   out, and the typed blackboard
   sleep/cycle.py                     mask, prune, replay, promote, decay, reset
   training/{free_energy,train_*,curriculum,drain}.py  F, the loops, the ladder, the drain

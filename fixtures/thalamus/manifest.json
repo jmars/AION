@@ -7,6 +7,31 @@
   },
   "count": 200,
   "generator": "fixtures/thalamus/generate.py",
+  "labeled": {
+    "ambiguous_texts": 13,
+    "classes": {
+      "ALARM": 191,
+      "EXTERNAL": 233,
+      "HOST": 48,
+      "TIMER": 52
+    },
+    "count": 524,
+    "families": {
+      "alarm": 151,
+      "repeat": 89,
+      "routine": 97,
+      "storm": 183,
+      "vital": 4
+    },
+    "labels": {
+      "0": 186,
+      "1": 338
+    },
+    "seed": 20261120,
+    "sha256": "b2a8bb7f396fa153d8b06572293eeacf5e2268393d521dcb7c90db0e0e4f676a",
+    "span_ticks": 119,
+    "vital": 4
+  },
   "seed": 20261118,
   "sha256": "0c870bccfc3d75a20f10358c7b198027bba86cc75400cfdf8955836a1a60860a",
   "span_ticks": 213,

@@ -17,10 +17,24 @@
 #   (7) topology               no new channel, no new node, one sensory envelope per
 #                              tick, and no edge outside the stub's ten;
 #   (8) residue                == 0 after every reduction, and 0 after sleep.
+#   (9) the TRAINED policy     a FRESH policy is trained in-process (a salience head
+#                              on fixtures/thalamus/labeled.jsonl + Venn-Abers, then
+#                              REINFORCE over the drain/tau/burst choices on the
+#                              probe's -windowed F) and the same claims are asserted
+#                              OF IT -- salience ordering, arousal monotonicity of
+#                              the learned drain map, the latency budget on this
+#                              gate's own corpus, one envelope per tick, residue 0,
+#                              the quarantine, the sleep mask and the vital marker
+#                              untouched -- plus the P23 guard at attention grain
+#                              (with a teeth case that IS refused), the honest
+#                              trained-vs-rigid comparison, and the head's input
+#                              surface asserted to exclude the safety surface.
 # Stage 3 runs the same claims at unit grain (pytest tests/thalamus).
 #
 # Exit status is nonzero if any stage fails. CPU-only, seeded, no network, no
-# container, no model endpoint: seconds, not minutes.
+# container, no model endpoint. Stage 2 is ~25s for the eight rigid sections and
+# ~45s more for the in-gate training (24 REINFORCE episodes on a 120-tick probe),
+# so this gate is about a minute and a half: minutes, not an hour.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

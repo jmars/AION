@@ -13,6 +13,16 @@ as ONE bus-native component with **no new actuator and no new channel**:
 * **arousal** — a bounded scalar READ off the ODE's state at the tick boundary,
   scaling how deep the queue drains per tick.
 
+THE SCORER IS A SEAM, AND THE RIGID MAP IS ITS DEFAULT. ``scorer=None`` is the
+shipped behaviour: the hand-set ``salience_of`` map and ``drain_budget``. A supplied
+scorer is any object with ``salience(cls=, embed=, urgency=, arousal=, age=)``
+(``aion.thalamus`` trains one) and optionally the three discrete-choice hooks,
+``drain(arousal)``, ``ask_tau(salience)`` and ``hold_burst(pending, arousal)``; a
+hook a scorer omits leaves that decision to the rigid map. The seam cannot reach the
+safety surface: a vital event's salience is computed as 1.0 BEFORE the scorer is
+consulted, the quarantine and the sleep mask are the guard's and the bus's, and the
+one-channel relay rule is the channel table's.
+
 Two decisions are binding and this file is written to keep them:
 
 1. **REQUEST-ONLY AROUSAL.** The thalamus proposes: a salience, a
@@ -75,7 +85,7 @@ import math
 import os
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Mapping, Protocol, Sequence
 
 from ..bus.bus import Bus, BusRefusal
 from ..bus.envelope import Envelope, GuardTag, Kind, Node, parse_sexpr
@@ -93,6 +103,7 @@ __all__ = [
     "EventClass",
     "NOVELTY_WINDOW",
     "SleepOutcome",
+    "SalienceScorer",
     "Thalamus",
     "ThalamusAttention",
     "ThalamusError",
@@ -153,6 +164,34 @@ AFTER_TICKS = "after-ticks"
 
 class ThalamusError(ValueError):
     """An event or a request the thalamus refuses."""
+
+
+class SalienceScorer(Protocol):
+    """The seam a learned salience lands on. ``salience`` is the only requirement.
+
+    The three optional hooks are the discrete choices REINFORCE trains: a scorer
+    that omits one leaves that decision to the rigid map, so a bare head is a
+    drop-in replacement for the hand-set formula and nothing more. A hook is
+    consulted, never trusted: ``ask_tau`` can only suppress a request that actuates
+    nothing, ``drain`` is clamped to the rigid map's own codomain, and
+    ``hold_burst`` is refused outright when the queue's top event is vital.
+
+    None of them can see the vital marker, the sleep mask, the quarantine verdict or
+    the channel table: the vital salience is 1.0 before this object is consulted,
+    the mask and the quarantine belong to the guard and the bus, and the relay's one
+    edge belongs to the channel table.
+    """
+
+    def salience(
+        self,
+        *,
+        cls: "EventClass",
+        embed: Any,
+        urgency: float,
+        arousal: float,
+        age: float = 0.0,
+    ) -> float:  # pragma: no cover - duck-typed by construction
+        ...
 
 
 def clip01(value: float) -> float:
@@ -430,12 +469,17 @@ class Thalamus:
         embed_dim: int = EMBED_DIM,
         vital: bool | None = None,
         arousal_scale: float = AROUSAL_SCALE,
+        scorer: SalienceScorer | None = None,
     ) -> None:
         self.bus = bus
         self.guard = guard
         self.encoder = encoder if encoder is not None else SensoryEncoder()
         self._embed = embed if embed is not None else (lambda text: hashing_embed(text, embed_dim))
         self.embed_dim = int(embed_dim)
+        #: ``None`` is the rigid map (the shipped default); any object with
+        #: ``salience(...)`` replaces it, and the three optional hooks replace the
+        #: drain depth, the cadence request and the burst decision.
+        self.scorer = scorer
         self.vital_enabled = (
             bool(vital)
             if vital is not None
@@ -612,9 +656,35 @@ class Thalamus:
             scheduled_tick=event.scheduled_tick,
             novelty=round(novelty, 9),
             salience=round(
-                salience_of(event.cls, novelty=novelty, urgency=urgency, vital=event.vital), 9
+                self._salience(event, vector=vector, novelty=novelty, urgency=urgency), 9
             ),
             seq=self._seq,
+        )
+
+    def _salience(
+        self, event: Event, *, vector: Any, novelty: float, urgency: float
+    ) -> float:
+        """The salience map: the rigid formula, or the learned scorer behind it.
+
+        A vital marker is 1.0 BEFORE any scorer is consulted, which is what keeps
+        "the vital event queues at top salience" a property of this file rather than
+        a promise the head is trusted with.
+        """
+
+        if event.vital:
+            return 1.0
+        if self.scorer is None:
+            return salience_of(event.cls, novelty=novelty, urgency=urgency)
+        return clip01(
+            float(
+                self.scorer.salience(
+                    cls=event.cls,
+                    embed=vector,
+                    urgency=urgency,
+                    arousal=self.arousal,
+                    age=0.0,
+                )
+            )
         )
 
     @staticmethod
@@ -623,6 +693,36 @@ class Thalamus:
         return classify(payload, dst=Node.ODE, declared=GuardTag.EXTERNAL).tag
 
     # -- the tick boundary --------------------------------------------------- #
+
+    def drain_depth(self) -> int:
+        """How many events this tick's crossing may carry.
+
+        The rigid map (``1 + floor(DRAIN_SPAN * arousal)``) unless the scorer
+        supplies its own, clamped to the rigid map's own codomain so a learned
+        policy cannot buy a depth the shipped map could not produce.
+        """
+
+        learned = getattr(self.scorer, "drain", None)
+        if learned is None:
+            return drain_budget(self.arousal)
+        return max(1, min(1 + DRAIN_SPAN, int(learned(self.arousal))))
+
+    def _hold_burst(self) -> bool:
+        """Whether the scorer holds this tick's burst back (never crossed, not lost).
+
+        THE LAW OUTRANKS THE POLICY: a burst whose top event carries the vital
+        marker is never held. The marker is not a feature a scorer can see, and "the
+        vital event is the first thing drained" may not become a decision a learned
+        policy is able to starve.
+        """
+
+        hold = getattr(self.scorer, "hold_burst", None)
+        if hold is None or not self._queue:
+            return False
+        top = self._queue[0][-1]
+        if top.vital:
+            return False
+        return bool(hold(top.cls, len(self._queue), self.arousal))
 
     def read_arousal(self, state: Any) -> float:
         """Read arousal off the ODE's current state/readout (no other input)."""
@@ -686,7 +786,12 @@ class Thalamus:
         self._fire_due(at)
         if not self._queue:
             return None
-        budget = drain_budget(self.arousal)
+        if self._hold_burst():
+            # A HELD burst: everything stays queued and nothing crosses this tick.
+            # 0..1 envelopes per tick is still the topology rule, and an event that
+            # was not crossed is early, never lost.
+            return None
+        budget = self.drain_depth()
         drained: list[Event] = []
         while self._queue and len(drained) < budget:
             drained.append(heapq.heappop(self._queue)[-1])
@@ -703,9 +808,15 @@ class Thalamus:
                 return None
         self.crossed += 1
         top = max(drained, key=lambda event: event.salience)
+        request = shorten_tau_to(top.salience)
+        asks = getattr(self.scorer, "ask_tau", None)
+        if asks is not None and not asks(top.salience):
+            # The trained policy declines the request. It actuated nothing either
+            # way (request-only arousal), so declining is always safe.
+            request = None
         attention = ThalamusAttention(
             salience=top.salience,
-            shorten_tau_to=shorten_tau_to(top.salience),
+            shorten_tau_to=request,
             inject_stimulus=stimulus,
             events=tuple(event.id for event in drained),
             arousal=round(self.arousal, 9),
@@ -823,7 +934,7 @@ class Thalamus:
     def status(self) -> dict[str, Any]:
         return {
             "arousal": round(self.arousal, 9),
-            "drain": drain_budget(self.arousal),
+            "drain": self.drain_depth(),
             "pending": len(self._queue),
             "timers": len(self._timers),
             "admitted": len(self.admissions),

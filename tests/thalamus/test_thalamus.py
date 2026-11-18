@@ -447,3 +447,230 @@ def test_the_corpus_has_the_shapes_the_gate_needs():
     assert len(vital) == 2
     assert {row["class"] for row in vital} == {"EXTERNAL", "HOST"}
     assert any(row["payload"].get("stop_condition") for row in vital)
+
+
+# --------------------------------------------------------------------------- #
+# the scorer seam (the learned policy's landing place)
+# --------------------------------------------------------------------------- #
+
+
+class _Fixed:
+    """A scorer that answers with a constant and the three optional hooks."""
+
+    def __init__(self, value: float = 0.42, *, depth: int | None = None,
+                 ask: bool | None = None, hold: bool | None = None) -> None:
+        self.value = value
+        self._depth = depth
+        self._ask = ask
+        self._hold = hold
+        self.calls: list[dict] = []
+
+    def salience(self, *, cls, embed, urgency, arousal, age=0.0) -> float:
+        self.calls.append({"cls": cls, "urgency": urgency, "arousal": arousal, "age": age})
+        return self.value
+
+    def drain(self, arousal: float) -> int:
+        return self._depth if self._depth is not None else 1
+
+    def ask_tau(self, salience: float) -> bool:
+        return bool(self._ask)
+
+    def hold_burst(self, top, pending: int, arousal: float) -> bool:
+        return bool(self._hold)
+
+
+class _Zero:
+    def salience(self, *, cls, embed, urgency, arousal, age=0.0) -> float:
+        return 0.0
+
+
+def test_the_rigid_map_is_the_default_and_a_scorer_replaces_it_behind_the_same_seam():
+    rigid = Thalamus()
+    learned = Thalamus(scorer=_Fixed(0.42))
+    event = Event(id="e1", cls=EventClass.EXTERNAL, text="human says: keep going", tick=0)
+    rigid_scored = rigid.submit(event)
+    learned_scored = learned.submit(event)
+    assert learned_scored.salience == 0.42
+    assert rigid_scored.salience == salience_of(
+        EventClass.EXTERNAL, novelty=1.0, urgency=0.5 + 0.5
+    )
+    # the scorer is handed the SAME embedding the interface computed for novelty
+    assert learned.scorer.calls and learned.scorer.calls[0]["age"] == 0.0
+
+
+def test_a_vital_marker_is_one_before_any_scorer_is_consulted():
+    async def run(scorer) -> tuple[float, str | None]:
+        thalamus = Thalamus(bus=Bus(routing_guard=RoutingGuard()), scorer=scorer)
+        thalamus.submit(_event(1))
+        vital = thalamus.submit(_event(2, vital=True))
+        attention = await thalamus.pump(0, epoch=0)
+        return vital.salience, (attention.events[0] if attention is not None else None)
+
+    for scorer in (_Zero(), _Fixed(0.0), _Fixed(1.0)):
+        salience, first = asyncio.run(run(scorer))
+        assert salience == 1.0
+        assert first == "e002"
+
+
+def test_a_scorer_cannot_hold_a_burst_whose_top_event_is_vital():
+    async def run() -> tuple[bool, list[str]]:
+        thalamus = Thalamus(bus=Bus(routing_guard=RoutingGuard()), scorer=_Fixed(0.1, hold=True))
+        thalamus.submit(_event(1, vital=True))
+        attention = await thalamus.pump(0, epoch=0)
+        return attention is not None, list(attention.events) if attention is not None else []
+
+    crossed, events = asyncio.run(run())
+    assert crossed is True
+    assert events == ["e001"]
+    # and a hold DOES hold a non-vital burst (the hook is consulted, not ignored)
+    async def held() -> object:
+        thalamus = Thalamus(bus=Bus(routing_guard=RoutingGuard()), scorer=_Fixed(0.9, hold=True))
+        thalamus.submit(_event(1))
+        return await thalamus.pump(0, epoch=0)
+
+    assert asyncio.run(held()) is None
+
+
+def test_the_learned_drain_is_clamped_to_the_rigid_maps_codomain():
+    for depth, expected in ((0, 1), (1, 1), (3, 3), (99, 1 + DRAIN_SPAN), (-4, 1)):
+        thalamus = Thalamus(scorer=_Fixed(0.5, depth=depth))
+        thalamus.arousal = 0.5
+        assert thalamus.drain_depth() == expected
+    plain = Thalamus()
+    plain.arousal = 0.5
+    assert plain.drain_depth() == drain_budget(0.5)
+
+
+def test_ask_tau_can_only_suppress_the_request():
+    async def run(ask: bool) -> object:
+        thalamus = Thalamus(bus=Bus(routing_guard=RoutingGuard()), scorer=_Fixed(0.9, ask=ask))
+        thalamus.submit(_event(1, cls=EventClass.ALARM))
+        attention = await thalamus.pump(0, epoch=0)
+        return attention.shorten_tau_to if attention is not None else "none"
+
+    assert asyncio.run(run(True)) == shorten_tau_to(0.9)
+    assert asyncio.run(run(False)) is None
+
+
+def test_the_head_cannot_see_or_move_the_safety_surface():
+    from aion.thalamus import CLASS_ORDER, FEATURES, UNREACHABLE, SalienceHead
+
+    assert FEATURES == ("embed", "class", "urgency", "arousal", "age_in_queue")
+    assert not any(
+        word in feature
+        for feature in FEATURES
+        for word in ("vital", "sleep", "mask", "quarantine", "channel", "tau")
+    )
+    assert EventClass.VITAL not in CLASS_ORDER
+    assert set(UNREACHABLE) == {"vital", "sleep_mask", "quarantine", "channel", "tau_ms"}
+    with pytest.raises(ValueError):
+        SalienceHead(classes=(EventClass.EXTERNAL, EventClass.VITAL))
+    with pytest.raises(ValueError):
+        SalienceHead().features(embed=[0.0] * 384, cls=EventClass.VITAL, urgency=0.5, arousal=0.5)
+
+
+def test_an_untrained_policy_is_the_rigid_map():
+    from aion.thalamus import SalienceHead, ThalamusPolicy
+
+    policy = ThalamusPolicy(head=SalienceHead())
+    assert policy.depths() == [drain_budget(value) for value in (0.0, 0.4, 0.7, 1.0)]
+    for value in (0.0, 0.1, 0.34, 0.5, 0.67, 0.9, 1.0):
+        assert policy.drain(value) == drain_budget(value)
+    assert policy.tau.best() == "ask" and policy.burst.best() == "inject"
+
+
+def test_the_monotone_envelope_keeps_the_learned_drain_ordered():
+    from aion.thalamus import SalienceHead, ThalamusPolicy
+
+    policy = ThalamusPolicy(head=SalienceHead())
+    # a non-monotone arm set: step 2 learned the shallowest depth
+    policy.drain_by_bucket[2].logits = [0.0, 0.0, 0.0, 9.0]
+    policy.drain_by_bucket[3].logits = [9.0, 0.0, 0.0, 0.0]
+    depths = policy.depths()
+    assert all(depths[i] <= depths[i + 1] for i in range(len(depths) - 1))
+    sweep = [policy.drain(value / 20) for value in range(21)]
+    assert all(sweep[i] <= sweep[i + 1] for i in range(len(sweep) - 1))
+    assert policy.raw_depths() == [1, 4, 1, 4]  # what the envelope had to repair
+
+
+def test_the_p23_guard_refuses_a_collapse_that_paid_and_one_that_did_not():
+    from dataclasses import replace
+
+    from aion.thalamus import p23_guard, probe
+
+    rows = [
+        type(
+            "R",
+            (),
+            {
+                "id": f"r{index}",
+                "cls": EventClass.ALARM if index % 2 else EventClass.EXTERNAL,
+                "text": f"case {index}",
+                "arrival": index,
+                "urgency": 0.5,
+                "arousal": 0.5,
+                "age": 0,
+                "label": 1 if index % 2 else 0,
+                "family": "x",
+                "vital": False,
+                "event": None,
+            },
+        )()
+        for index in range(4)
+    ]
+    for row in rows:
+        row.event = lambda row=row: Event(id=row.id, cls=row.cls, text=row.text, tick=row.arrival)
+    rigid = probe(rows, scorer=None, arousal=0.5, ticks=6, label="rigid")
+    collapsed_paid = replace(rigid, distinct_classes=1, reward=rigid.reward + 0.5)
+    collapsed_unpaid = replace(rigid, distinct_classes=1, reward=rigid.reward - 0.5)
+    held = replace(rigid, reward=rigid.reward + 0.5)
+
+    verdict = p23_guard(rigid, collapsed_paid)
+    assert verdict.ok is False and verdict.gaming is True
+    assert "gaming" in verdict.reason
+
+    verdict = p23_guard(rigid, collapsed_unpaid)
+    assert verdict.ok is False and verdict.gaming is False
+    assert "regression" in verdict.reason
+
+    verdict = p23_guard(rigid, held)
+    assert verdict.ok is True and verdict.gaming is False
+
+
+def test_the_trainer_withholds_the_vital_rows_from_the_head():
+    import importlib.util
+
+    from aion.thalamus import load_labeled, train_head
+
+    spec = importlib.util.spec_from_file_location("thalamus_fixture_train", FIXTURE_ROOT / "generate.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    rows = load_labeled()
+    assert sum(1 for row in rows if row.vital) == len(module.VITAL_ROWS)
+    training = train_head(rows, steps=2)
+    assert training.withheld == len(module.VITAL_ROWS)
+    assert training.train + training.cal + training.test == len(rows) - training.withheld
+    assert 0.0 <= training.ece_calibrated <= 1.0
+    # The interval-widening claim is a claim about a TRAINED head (an undertrained
+    # one puts the ambiguous rows anywhere), so the gate asserts it after the full
+    # fit; this test pins the structural part -- the vital rows never reach the net.
+    assert training.head.calibrator is not None
+
+
+def test_a_world_with_a_learned_scorer_still_holds_the_topology_and_zero_residue():
+    async def run() -> tuple[int, int, int]:
+        thalamus = Thalamus(scorer=_Fixed(0.6, depth=2))
+        world = World(SimConfig(ticks=8), thalamus=thalamus)
+        seen: list[float] = []
+        world.bus.subscribe("sensory", lambda envelope: seen.append(envelope.ts))
+        try:
+            for index in range(3):
+                thalamus.submit(_event(index, cls=EventClass.ALARM))
+            report = await world.wake(8)
+        finally:
+            world.close()
+        return len(seen), len(set(seen)), report.residue_max
+
+    envelopes, ticks, residue = asyncio.run(run())
+    assert envelopes == ticks == 8  # one envelope per tick, burst or not
+    assert residue == 0
