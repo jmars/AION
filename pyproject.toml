@@ -7,9 +7,15 @@ name = "aion"
 version = "0.1.0"
 description = "Aion Tier-2 cognitive architecture simulator (CPU tier)"
 requires-python = ">=3.11"
-# Only the Phase-0 substrate's dependency.  Other units add theirs; the
-# integrator consolidates into this list.
-dependencies = ["pydantic>=2.0"]
+# The canonical list is requirements.txt (exact versions this workspace was
+# measured on); this mirrors it so an editable install works the same way.
+dependencies = [
+    "pydantic>=2.14",
+    "torch>=2.15",
+    "torchdiffeq>=0.2.5",
+    "venn-abers>=1.5.4",
+    "numpy>=2.5",
+]
 
 [tool.setuptools.packages.find]
 include = ["aion*"]
