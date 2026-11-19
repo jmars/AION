@@ -128,10 +128,10 @@ BANDS: dict[str, Any] = {
 }
 
 #: The protocol this harness judges against, as it is cited in ``results.json``.
-#: RUN 3 (2026-11-19): the closing run, against the frozen ``pre-registration-3.md``
-#: (human-approved, ledger #1072) — the bands are unchanged from run 2's; what moved
-#: is the architecture under them (the memory feed, the world wiring, the dream).
-PROTOCOL = "real/metacircular/pre-registration-3.md"
+#: RUN 4 (2026-11-19): the re-measurement run, against the frozen ``pre-registration-4.md``
+#: (ordered by the human on the M6 fix's evidence, 2b52f0d + 52d50b9) — the bands are
+#: unchanged from run 3's; what changed is the cache's coordinate system.
+PROTOCOL = "real/metacircular/pre-registration-4.md"
 
 #: RUN 1's own M1-M7, MEASURED from ``real/metacircular/run1/results.json``
 #: (protocol ``pre-registration.md``, 58.4 min, 450 live reductions). Kept as
