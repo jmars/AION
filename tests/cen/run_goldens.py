@@ -100,14 +100,16 @@ def run(rows: list[dict]) -> int:
         wm = WorkingMemory(server, book, store=store, k=K).start()
         try:
             # Warmup: pays autoload/consult; excluded from the latency sample.
-            wm.reduce({"text": "may self_weights reach effector", "terms": []},
+            wm.reduce({"text": "may self_weights reach effector"},
                       backend, candidate_id="warmup")
 
             history_base = len(wm.residue_history)
             reductions = []
             for row in rows:
-                candidate = {"text": row["fuzzy_input"],
-                             "terms": row.get("input_terms") or ()}
+                # The corpus's ``input_terms`` are NOT fed to the loop: a
+                # candidate payload is prose, and the loop's assumptions come
+                # from prose (the memory lines) alone.
+                candidate = {"text": row["fuzzy_input"]}
                 reductions.append(wm.reduce(candidate, backend,
                                             candidate_id=row["id"]))
 

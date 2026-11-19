@@ -32,17 +32,17 @@ from typing import Any, Sequence
 
 from aion.bus.envelope import CandidatePayload, Envelope, Kind, Node
 from aion.guard.tags import build_envelope
-from aion.training.curriculum import Curriculum, SeededDmn, _tag_of  # noqa: PLC2701
+from aion.training.curriculum import Curriculum, SeededDmn
 
 _SYSTEM = (
     "You are the DMN, the associative generator of a cognitive loop. You emit ONE "
     "short natural-language REQUEST about the material you are given -- the kind "
     "of fuzzy question a translator can turn into a single formal query. Answer "
     "with ONE JSON object and nothing else: "
-    '{"text": "<one sentence, a question>", '
-    '"terms": ["(tagged <subject> <tag>)", ...]}. '
-    "Use the subject and tag you are asked about. Do not explain, do not answer "
-    "the question yourself, do not emit more than one sentence."
+    '{"text": "<one sentence, a question>"}. '
+    "Use the subject and tag you are asked about, IN THE SENTENCE. Do not explain, "
+    "do not answer the question yourself, do not emit more than one sentence, and "
+    "do not emit terms: the formal reading of your prose is the translator's."
 )
 
 #: The shapes the loop's questions take. The CEN's measured prompt names the same
@@ -139,23 +139,22 @@ class LiveSeededDmn:
     def emit(self, tick: int, *, retrieved: Sequence[int] = (), epoch: int = 0,
              dst: Any = None, context: Sequence[str] = (),
              image: Any = None) -> Envelope:
-        prompt, topic, _dest, tag = self.prompt_for(tick, context)
+        prompt, _topic, _dest, _tag = self.prompt_for(tick, context)
         self.cursor += 1
         self.stats["prompts"] += 1
         base = self.dmn.emit(tick, retrieved=retrieved, epoch=epoch, prompt=prompt,
                              context=context, image=image)
         payload = base.payload
+        # The emission is the seat's PROSE and nothing else. The host used to
+        # restate the term it had asked about when the seat answered prose; that
+        # made the asked tag an assumption the sentence never stated, which is
+        # the channel this unit removed.
         text = payload.text.strip()
-        terms = list(payload.terms)
-        if not terms:
-            # The seat may answer prose; the host then states the term it ASKED
-            # about, which is the payload the memory edge is supposed to carry.
-            terms = [f"(tagged {topic} {_tag_of(tag)})"]
         self.stats["emissions"] += 1
         self.stats["distinct"].add(text)
         return build_envelope(
             kind=Kind.CANDIDATE,
-            payload=CandidatePayload(text=text, terms=terms,
+            payload=CandidatePayload(text=text,
                                      seed=f"{self.seed_prefix}:{tick}",
                                      retrieved=list(retrieved)),
             src=Node.DMN, dst=dst or Node.JEV,

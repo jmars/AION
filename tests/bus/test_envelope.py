@@ -40,7 +40,6 @@ PROV = Provenance(producer="test")
 def _candidate() -> dict:
     return {
         "text": "a river past the lattice",
-        "terms": ["(assoc river tick-3)"],
         "seed": "(invariant genesis)",
         "retrieved": [3, 7],
     }

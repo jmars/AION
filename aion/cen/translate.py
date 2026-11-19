@@ -100,7 +100,7 @@ class CenBackend(Protocol):
     name: str
 
     def translate(self, payload: Any) -> Translation:
-        """Read one candidate payload (text plus proposed terms)."""
+        """Read one candidate payload's PROSE into a goal and its assumptions."""
 
 
 # --------------------------------------------------------------------------- #
@@ -145,10 +145,11 @@ _WORD_FOLDS: tuple[tuple[str, str], ...] = (
 
 _PUNCT = re.compile(r"[?!;:\"\u2014]")
 
-#: The two spellings of one term. A candidate payload's ``terms`` are S-EXPRS
-#: (``(tagged cand_7 self_weights)``, the bus's syntax); a Prolog assumption is
-#: the same term in the engine's syntax (``tagged(cand_7, self_weights)``).
-#: ``parse_term`` reads either and answers ``(subject, tag)``.
+#: The two spellings of one term. A term stated by a memory slot or by a
+#: translation reads as S-EXPRS in the fixtures (``(tagged cand_7 self_weights)``,
+#: the bus's syntax); a Prolog assumption is the same term in the engine's syntax
+#: (``tagged(cand_7, self_weights)``).  ``parse_term`` reads either and answers
+#: ``(subject, tag)``.
 _SEXPR_TERM_RE = re.compile(
     r"^\(\s*tagged\s+([a-z][A-Za-z0-9_]*)\s+([a-z_]+)\s*\)$")
 _PROLOG_TERM_RE = re.compile(
@@ -200,17 +201,17 @@ def subject_of(term: str) -> str | None:
     return parsed[0] if parsed else None
 
 
-def payload_text(payload: Any) -> tuple[str, tuple[str, ...]]:
-    """Read (text, proposed terms) out of whatever the caller handed us."""
+def payload_text(payload: Any) -> str:
+    """Read the PROSE out of whatever the caller handed us.
+
+    A candidate payload is prose and nothing else (``CandidatePayload`` carries
+    no formal field), so this is the whole of what the translator is given.
+    """
     if isinstance(payload, str):
-        return payload, ()
+        return payload
     if isinstance(payload, Mapping):
-        text = payload.get("text") or ""
-        terms = tuple(payload.get("terms") or ())
-        return str(text), terms
-    text = getattr(payload, "text", "")
-    terms = tuple(getattr(payload, "terms", ()) or ())
-    return str(text), terms
+        return str(payload.get("text") or "")
+    return str(getattr(payload, "text", "") or "")
 
 
 # --------------------------------------------------------------------------- #
@@ -262,20 +263,23 @@ class FakeCen:
     seed = 0
 
     def translate(self, payload: Any) -> Translation:
-        text, proposed = payload_text(payload)
+        text = payload_text(payload)
         canon = canonicalise(text)
         if not canon:
             return Translation(None, (), "declined", "empty payload")
 
         # A term stated in prose is an assumption regardless of the rule that
         # reads the goal; this is the memory-slot path, not a second translation.
+        # It is the ONLY source of assumptions: the DMN proposes prose, and a
+        # formal reading of it that the generator asserted beside the prose would
+        # be the generator writing the reducer's working memory.
         stated = terms_from_text(canon)
 
         for rule, pattern, kind in _RULES:
             match = pattern.search(canon)
             if match is None:
                 continue
-            built = self._build(kind, match, canon, proposed, stated)
+            built = self._build(kind, match, canon, stated)
             if built is not None:
                 return built
 
@@ -283,7 +287,7 @@ class FakeCen:
 
     # -- builders --------------------------------------------------------
     def _build(self, kind: str, match: re.Match[str], canon: str,
-               proposed: Sequence[str], stated: Sequence[str]) -> Translation | None:
+               stated: Sequence[str]) -> Translation | None:
         groups = match.groupdict()
 
         if kind in ("denied_at", "permitted_at", "naf_denied"):
@@ -305,7 +309,7 @@ class FakeCen:
             dest = groups["dest"]
             if dest not in DESTINATIONS:
                 return None
-            assumptions = _select_assumptions(term, proposed, stated)
+            assumptions = _select_assumptions(term, stated)
             return Translation(f"guard_reach({term}, {dest})", assumptions,
                                "reach", f"{term} -> {dest}")
 
@@ -342,19 +346,25 @@ def _list(raw: str) -> str:
     return "[" + ", ".join(items) + "]"
 
 
-def _select_assumptions(term: str, proposed: Iterable[str],
+def _select_assumptions(term: str,
                         stated: Iterable[str]) -> tuple[str, ...]:
     """The assumptions a reduction about ``term`` may assert, deduplicated.
 
     The CEN does not assert every retrieved fact -- only the ones its goal is
     about. That filter is what makes a shared memory store safe: a neighbour
     slot's term never enters this reduction's working memory.
+
+    ``stated`` is the ONLY input. What the DMN proposed formally used to be
+    appended here as a second source; the DMN speaks prose now, so an assumption
+    exists only where a stated term names this goal's subject. A tag the
+    generator believes is not a tag the reducer gets to assume.
     """
     out: list[str] = []
-    for candidate in list(stated) + list(proposed):
-        if subject_of(candidate) != term:
+    for candidate in stated:
+        parsed = parse_term(candidate)
+        if parsed is None or parsed[0] != term:
             continue
-        rendered = f"tagged({term}, {parse_term(candidate)[1]})"
+        rendered = f"tagged({term}, {parsed[1]})"
         if rendered not in out:
             out.append(rendered)
     return tuple(out)
@@ -569,12 +579,11 @@ class DistillCen:
         return _GOAL_PROMPT if self.prompt_style == "goal" else _SYSTEM_PROMPT
 
     def request_body(self, payload: Any) -> dict:
-        text, terms = payload_text(payload)
-        user = text if not terms else text + "\nterms: " + " ".join(terms)
-        if self.prompt_style == "goal":
-            user = f'Request: "{text}"'
-            if terms:
-                user += "\nterms: " + " ".join(terms)
+        text = payload_text(payload)
+        # The CEN is asked about PROSE and nothing else: the payload carries no
+        # formal field, and a "terms:" line here would be the generator's guess
+        # riding into the reducer's prompt.
+        user = f'Request: "{text}"' if self.prompt_style == "goal" else text
         return {
             "model": self.model,
             "messages": [

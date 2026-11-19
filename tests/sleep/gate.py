@@ -93,7 +93,7 @@ class StubDreamer:
         self.emitted += 1
         return build_envelope(
             kind=Kind.CANDIDATE,
-            payload=CandidatePayload(text=self.text, terms=[], seed="(dream stub)",
+            payload=CandidatePayload(text=self.text, seed="(dream stub)",
                                      retrieved=[]),
             src=Node.DMN, dst=Node.JEV, id=f"stub-{self.emitted}", ts=float(tick),
             epoch=int(epoch), producer="stub-dream-dmn",

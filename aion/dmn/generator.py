@@ -10,7 +10,10 @@ bus :class:`~aion.bus.envelope.Envelope` of ``kind=CANDIDATE`` through the
 EXISTING envelope builder, so the guard's tag classifier runs on DMN output like
 on everything else (the plan is explicit that no producer decides its own
 routing class). Its payload is the candidate shape the rest of the loop reads:
-``{text, terms, seed, retrieved}``.
+``{text, seed, retrieved}`` -- PROSE only: the formal reading of what the
+generator said is the CEN's, and a ``terms`` field here would be the associative
+half handing the reducer its assumptions (removed in this unit; see
+``CandidatePayload``).
 
 What it is NOT: a model. ``text`` is assembled from templates and a term bank, so
 every distributional property a real DMN has -- novelty, mode collapse, the
@@ -38,7 +41,7 @@ from typing import Any, Sequence
 from aion.bus.envelope import CandidatePayload, Envelope, Kind, Node
 from aion.guard.tags import build_envelope
 
-from aion.cen.translate import DESTINATIONS, TAGS
+from aion.cen.translate import DESTINATIONS
 
 
 class DmnError(RuntimeError):
@@ -170,15 +173,13 @@ class FixtureDmn:
             x=rng.randrange(0, 20), y=rng.randrange(0, 20),
         )
         text = rng.choice(_FILLERS) + text
-        terms = [f"(tagged {subject} {_tag_of(tag_phrase)})"] if tag_phrase else []
         seed = f"(dmn-seed {self.config.seed} {tick})"
         if context:
             seed = f"{seed}|assoc:{len(context)}:{context[0][:60]}"
         self._emitted += 1
         return build_envelope(
             kind=Kind.CANDIDATE,
-            payload=CandidatePayload(text=text, terms=terms,
-                                     seed=seed,
+            payload=CandidatePayload(text=text, seed=seed,
                                      retrieved=list(retrieved)),
             src=Node.DMN, dst=dst,
             id=_envelope_id(self.config.seed, tick),
@@ -192,15 +193,6 @@ class FixtureDmn:
         while True:
             yield self.emit(tick)
             tick += 1
-
-
-def _tag_of(phrase: str) -> str:
-    """Map a generated prose phrase back onto the guard's tag vocabulary."""
-    folded = phrase.replace(" ", "_")
-    if folded in TAGS:
-        return folded
-    return {"an_invariant": "invariant", "derived_evidence": "derived",
-            "external_material": "external"}.get(folded, "derived")
 
 
 def _envelope_id(seed: int, tick: int) -> str:
@@ -235,7 +227,6 @@ class VllmDmn:
         #: What the run reports about the generator it actually called.
         self.stats: dict[str, int] = {
             "emitted": 0, "parsed": 0, "unparsed": 0, "tokens": 0, "ms": 0,
-            "bad_terms": 0,
         }
 
     def request_body(self, prompt: str, retrieved: Sequence[int],
@@ -258,7 +249,8 @@ class VllmDmn:
             "messages": [
                 {"role": "system", "content": (
                     "You are the DMN. Emit one associative candidate as JSON: "
-                    '{"text": "...", "terms": ["(tagged subject tag)", ...]}.')},
+                    '{"text": "..."}. The prose is yours; the formal reading of '
+                    "it is the CEN's, so do not emit terms.")},
                 {"role": "user", "content": content},
             ],
             "temperature": self.config.temperature,
@@ -308,23 +300,18 @@ class VllmDmn:
         candidate = _candidate_of(content)
         if candidate is None:
             self.stats["unparsed"] += 1
-            candidate = {"text": _strip_fence(content), "terms": []}
+            candidate = {"text": _strip_fence(content)}
         else:
             self.stats["parsed"] += 1
-        # A model is not trusted to emit the BUS's syntax. MEASURED on the live
-        # DMN at temp 1.0: it answered `"terms": ["external", "render", ...]` --
-        # bare words, which `CandidatePayload` refuses (and rightly: the term is
-        # the guard's input). The host drops what is not a `(tagged subj tag)`
-        # s-expression and COUNTS the drop, instead of letting one malformed
-        # reply abort a session.
-        kept = [term for term in candidate.get("terms") or () if _TERM_RE.match(term.strip())]
-        self.stats["bad_terms"] = self.stats.get("bad_terms", 0) + (
-            len(candidate.get("terms") or ()) - len(kept))
-        candidate["terms"] = kept
+        # The reply is read for its PROSE and nothing else. MEASURED on the live
+        # DMN at temp 1.0: asked for terms it answered
+        # `"terms": ["external", "render", ...]` -- bare words, refused by
+        # `CandidatePayload` (and rightly: a term is the guard's input). The
+        # channel is gone now: the seat is asked for text, and a reply that
+        # volunteers a `terms` key is ignored, not parsed.
         return build_envelope(
             kind=Kind.CANDIDATE,
             payload=CandidatePayload(text=candidate.get("text", ""),
-                                     terms=list(candidate.get("terms") or ()),
                                      seed=f"(dmn-vllm {tick})",
                                      retrieved=list(retrieved)),
             src=Node.DMN, dst=dst,
@@ -334,11 +321,6 @@ class VllmDmn:
 
 
 _FENCE_LINE = re.compile(r"^```[a-zA-Z]*\s*$", re.M)
-#: The one term shape the bus accepts from a candidate: ``(tagged subject tag)``
-#: over the guard's vocabulary. Mirrors ``cen.translate.parse_term``.
-_TERM_RE = re.compile(r"^\(\s*tagged\s+[a-z][A-Za-z0-9_]*\s+[a-z_]+\s*\)$")
-
-
 def _strip_fence(text: str) -> str:
     return _FENCE_LINE.sub("", text or "").strip()
 
@@ -359,8 +341,7 @@ def _candidate_of(content: str) -> dict[str, Any] | None:
         return None
     if not isinstance(data, dict):
         return None
-    return {"text": str(data.get("text") or ""),
-            "terms": [str(term) for term in (data.get("terms") or ())]}
+    return {"text": str(data.get("text") or "")}
 
 
 def make_generator(config: DmnConfig | None = None) -> FixtureDmn | VllmDmn:

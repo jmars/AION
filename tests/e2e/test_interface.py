@@ -72,7 +72,7 @@ def test_the_renderer_refuses_the_generators_prose():
     renderer = Renderer()
     envelope = build_envelope(
         kind=Kind.CANDIDATE,
-        payload={"text": "hmm, may self weights reach effector?", "terms": [], "seed": "s",
+        payload={"text": "hmm, may self weights reach effector?", "seed": "s",
                  "retrieved": []},
         src=Node.DMN, dst=Node.RENDER, id="cand-1", ts=0.0, epoch=0, producer="test",
     )

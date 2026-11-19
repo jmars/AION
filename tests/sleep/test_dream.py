@@ -87,7 +87,7 @@ class _StubDreamer:
         self.emitted += 1
         return build_envelope(
             kind=Kind.CANDIDATE,
-            payload=CandidatePayload(text=self.text, terms=[], seed="(dream stub)",
+            payload=CandidatePayload(text=self.text, seed="(dream stub)",
                                      retrieved=[]),
             src=Node.DMN, dst=Node.JEV, id=f"stub-{self.emitted}", ts=float(tick),
             epoch=int(epoch), producer="stub-dream-dmn",
@@ -153,7 +153,7 @@ def test_the_dream_replays_the_day_including_its_pictures():
 
 def test_replay_corpus_spans_the_day_by_a_stride():
     day = [{"tick": index, "candidate": CandidatePayload(
-        text=f"does cand_{index} reach dmn", terms=[], seed="", retrieved=[]),
+        text=f"does cand_{index} reach dmn", seed="", retrieved=[]),
         "association": (), "image": None, "goal": None} for index in range(100)]
     corpus = replay_corpus(day, limit=4)
     assert [item.tick for item in corpus] == [0, 25, 50, 75]

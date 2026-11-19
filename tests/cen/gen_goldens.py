@@ -258,12 +258,11 @@ def build() -> list[dict]:
     out: list[dict] = []
 
     def emit(family: str, text: str, *, goal, assumptions=(), bindings=None,
-             status: str, terms=(), memory=()) -> None:
+             status: str, memory=()) -> None:
         out.append({
             "id": f"golden-{len(out) + 1:04d}",
             "family": family,
             "fuzzy_input": text,
-            "input_terms": list(terms),
             "memory": list(memory),
             "expected": {"goal": goal, "assumptions": list(assumptions)},
             "expected_bindings": dict(bindings or {}),
@@ -343,7 +342,6 @@ def build() -> list[dict]:
                            "subject": "cand_m1"}):
         emit("reach", text, goal="guard_reach(cand_m1, effector)",
              assumptions=("tagged(cand_m1, self_weights)",), status="fail",
-             terms=("(tagged cand_m1 self_weights)", "(tagged noise_2 external)"),
              memory=(MEMORY["cand_m1"], MEMORY["noise_2"]))
 
     # -- 6b. reach: the tag stated in PROSE (no memory, no input terms) --

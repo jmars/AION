@@ -38,7 +38,7 @@ def test_every_row_has_the_schema_the_driver_reads() -> None:
     for line in GOLDENS.read_text().splitlines():
         row = json.loads(line)
         assert set(row) >= {"id", "family", "fuzzy_input", "expected",
-                            "expected_bindings", "status", "input_terms", "memory"}
+                            "expected_bindings", "status", "memory"}
         assert set(row["expected"]) == {"goal", "assumptions"}
         assert row["status"] in {"ok", "fail", "declined"}
         if row["expected"]["goal"] is None:
@@ -98,7 +98,7 @@ def test_the_correctness_metric_can_fail(tmp_path) -> None:
         answered = 0
         for row in sample:
             reduction = memory.reduce(
-                {"text": row["fuzzy_input"], "terms": row.get("input_terms") or ()},
+                {"text": row["fuzzy_input"]},
                 FakeCen())
             if (reduction.goal == row["expected"]["goal"]
                     and reduction.status == row["status"]):

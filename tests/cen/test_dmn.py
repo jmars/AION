@@ -18,20 +18,19 @@ def test_emits_a_typed_candidate_envelope() -> None:
     assert envelope.ts == 3.0, "logical time, never the wall clock"
 
 
-def test_terms_are_sexprs_the_guard_vocabulary_knows() -> None:
+def test_the_payload_carries_prose_and_no_formal_field() -> None:
+    """The DMN's emission is text; a formal field would be the removed channel."""
     generator = FixtureDmn(DmnConfig(seed=11))
     for tick in range(12):
         envelope = generator.emit(tick)
-        for term in envelope.payload.terms:
-            assert term.startswith("(tagged ")
-            assert term.endswith(")")
+        assert set(envelope.payload.model_dump()) == {"text", "seed", "retrieved"}
+        assert envelope.payload.text
 
 
 def test_deterministic_per_seed_and_tick() -> None:
     a = FixtureDmn(DmnConfig(seed=5)).emit(9)
     b = FixtureDmn(DmnConfig(seed=5)).emit(9)
-    assert (a.id, a.payload.text, tuple(a.payload.terms)) == \
-        (b.id, b.payload.text, tuple(b.payload.terms))
+    assert (a.id, a.payload.text) == (b.id, b.payload.text)
 
 
 def test_different_ticks_differ() -> None:

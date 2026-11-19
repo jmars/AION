@@ -35,8 +35,17 @@ from aion.sim.world import (
 )
 
 #: SHA-256 of the canonical envelope trace of 10,000 ticks (seed 20261117).
+#:
+#: RE-DERIVED, not loosened: the terms channel's removal (the DMN's payload is
+#: prose plus seed plus retrieved ids) deletes a field from every CANDIDATE
+#: envelope's canonical JSON, so every hash of that trace moves. MEASURED, old ->
+#: new: hash 40e5fd8f...26efaa -> 4e8e1aec...b7a6bde2, with GOLDEN_ENVELOPES and
+#: every per-channel count UNCHANGED (58,835) and refusals 0 -- which is what says
+#: the move is the payload shape and not the topology, a channel's admitted set or
+#: a tag. The old constant is quoted here on purpose: a reader can re-cut the
+#: tree at that commit and check both.
 GOLDEN_TICKS = 10_000
-GOLDEN_HASH = "40e5fd8fa680828119378b86a39fe88aa285a7914cb3f4c8c5d2dbddba26efaa"
+GOLDEN_HASH = "4e8e1aecf6ea6491e389a3e3c8a7ff700d9f2e48aa8340a6c4617b46b7a6bde2"
 GOLDEN_ENVELOPES = 58_835
 GOLDEN_COUNTS = {
     "cen_out": 3_534,

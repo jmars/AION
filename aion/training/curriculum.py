@@ -381,7 +381,18 @@ class SeededDmn:
         "may {tag} reach {dest}",
         "is {tag} denied at {dest}",
         "is {tag} permitted at {dest}",
-        "does {topic} reach {dest}",
+        # The reach emission STATES ITS OWN TAGGED FACT in prose. It used to ride
+        # beside the sentence as a formal term; with the terms channel removed
+        # (CandidatePayload carries prose only) the sentence is the only place a
+        # re-association can be said, so the generator says it --
+        # "cand_4 carries ode_params" is the surface
+        # ``cen.translate.terms_from_text`` reads, and the CEN's own parser turns
+        # it into the assumption. MEASURED: this reproduces the pre-removal
+        # session on day 1 exactly (139 reductions, 73 proofs ok, 16 engine
+        # purges, 86/120 tabled hits 0.717) and keeps the purge-vacuity guard
+        # real (day 2: 30 purges); without it the loop asserts nothing and the
+        # tier-3 policy has nothing to purge (measured 0 / 0).
+        "{topic} carries {tag}; does {topic} reach {dest}",
         "does {src} imply {dst}",
         "which member is first in {list}",
         "is {item} in {list}",
@@ -513,7 +524,6 @@ class SeededDmn:
             kind=Kind.CANDIDATE,
             payload=CandidatePayload(
                 text=text,
-                terms=[f"(tagged {topic} {_tag_of(tag)})"],
                 seed=seed,
                 retrieved=list(retrieved),
             ),
@@ -524,10 +534,3 @@ class SeededDmn:
             epoch=int(epoch),
             producer=f"seeded-dmn:{self.seed_prefix}",
         )
-
-
-def _tag_of(phrase: str) -> str:
-    folded = phrase.replace(" ", "_")
-    return folded if folded in (
-        "self_weights", "ode_params", "guard_spec", "external", "derived", "invariant"
-    ) else "derived"

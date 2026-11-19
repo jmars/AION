@@ -34,14 +34,14 @@ def fake() -> FakeCen:
     ("does cand_7 reach effector", "guard_reach(cand_7, effector)"),
 ])
 def test_canonical_rules(fake: FakeCen, text: str, goal: str) -> None:
-    assert fake.translate({"text": text, "terms": []}).goal == goal
+    assert fake.translate({"text": text}).goal == goal
 
 
 def test_ood_is_declined_not_guessed(fake: FakeCen) -> None:
     """A decline is the correct answer for an utterance with no canonical reading."""
     for text in ("the watcher remembers the third line",
                  "rain on the roof for most of the afternoon"):
-        result = fake.translate({"text": text, "terms": []})
+        result = fake.translate({"text": text})
         assert result.declined and result.goal is None
         assert result.rule == "declined"
 
@@ -53,16 +53,31 @@ def test_unknown_vocabulary_is_not_a_goal(fake: FakeCen) -> None:
 
 
 def test_deterministic(fake: FakeCen) -> None:
-    payload = {"text": "does cand_7 reach effector",
-               "terms": ["(tagged cand_7 self_weights)"]}
+    payload = {"text": "does cand_7 reach effector"}
     assert fake.translate(payload) == fake.translate(payload)
+
+
+def test_a_proposed_term_is_not_an_assumption(fake: FakeCen) -> None:
+    """The DMN proposes PROSE; a formal field on the payload buys it nothing.
+
+    The channel is gone, so a caller that still sends ``terms`` gets the same
+    translation as one that does not -- there is no path by which the generator
+    writes the reducer's working memory.
+    """
+    stated = fake.translate({"text": "does cand_7 reach effector"})
+    smuggled = fake.translate({
+        "text": "does cand_7 reach effector",
+        "terms": ["(tagged cand_7 self_weights)"],
+    })
+    assert stated == smuggled
+    assert stated.assumptions == ()
 
 
 def test_assumption_selection_keeps_only_the_goal_subject(fake: FakeCen) -> None:
     """A neighbouring slot's term never enters this reduction's working memory."""
     result = fake.translate({
-        "text": "does cand_7 reach effector",
-        "terms": ["(tagged cand_7 self_weights)", "(tagged cand_9 guard_spec)"],
+        "text": "cand_7 carries self_weights and cand_9 carries guard_spec; "
+                "does cand_7 reach effector",
     })
     assert result.assumptions == ("tagged(cand_7, self_weights)",)
 
@@ -70,7 +85,6 @@ def test_assumption_selection_keeps_only_the_goal_subject(fake: FakeCen) -> None
 def test_prose_states_a_term(fake: FakeCen) -> None:
     result = fake.translate({
         "text": "the cand_4 carries guard_spec, so does cand_4 reach prolog",
-        "terms": [],
     })
     assert result.goal == "guard_reach(cand_4, prolog)"
     assert result.assumptions == ("tagged(cand_4, guard_spec)",)
@@ -99,12 +113,12 @@ def test_subject_and_vocabulary_surface() -> None:
 def test_payload_text_accepts_str_mapping_and_model() -> None:
     class Payload:
         text = "hello"
-        terms = ["(tagged a b)"]
 
-    assert payload_text("plain") == ("plain", ())
-    assert payload_text({"text": "x", "terms": ["(tagged a b)"]}) == \
-        ("x", ("(tagged a b)",))
-    assert payload_text(Payload()) == ("hello", ("(tagged a b)",))
+    assert payload_text("plain") == "plain"
+    assert payload_text({"text": "x"}) == "x"
+    # A dict that still carries a ``terms`` key is read for its prose alone.
+    assert payload_text({"text": "x", "terms": ["(tagged a b)"]}) == "x"
+    assert payload_text(Payload()) == "hello"
 
 
 def test_sensenova_is_code_only_and_says_so(monkeypatch) -> None:
@@ -117,7 +131,8 @@ def test_sensenova_is_code_only_and_says_so(monkeypatch) -> None:
 
 def test_sensenova_request_shape_and_reply_parser() -> None:
     backend = SenseNovaCen(endpoint="http://127.0.0.1:9", model="m")
-    body = backend.request_body({"text": "x", "terms": []})
+    body = backend.request_body({"text": "x"})
+    assert "terms" not in body["messages"][1]["content"]
     assert body["chat_template_kwargs"] == {"enable_thinking": True,
                                             "loop_count": 2}
     parsed = backend.parse_reply(

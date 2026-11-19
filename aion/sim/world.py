@@ -79,7 +79,6 @@ def dmn_candidate(seed: int, tick: int, invariant: str, retrieved: list[int]) ->
     word = rng.choice(_WORDS)
     return {
         "text": f"associative emission {tick}: {word} near {invariant}",
-        "terms": [f"(assoc {word} tick-{tick})", f"(seed {invariant})"],
         "seed": invariant,
         "retrieved": list(retrieved),
     }
@@ -109,7 +108,11 @@ def ode_decision(semvec: SemVecPayload, epoch: int) -> dict[str, Any]:
 
 
 def cen_query(candidate: CandidatePayload, tick: int) -> dict[str, Any]:
-    word = candidate.terms[0].split()[1] if candidate.terms else "atom"
+    # The stub's clause names the word its sentence is about, read out of the
+    # SENTENCE -- the payload carries no formal field, and the stub's whole point
+    # is that the CEN reads prose ("<word> near <invariant>").
+    head = candidate.text.split(" near ")[0].split()
+    word = head[-1] if head else "atom"
     return {
         "goal": f"(holds tick-{tick} ?what)",
         "clauses": [
@@ -1415,7 +1418,7 @@ class World:
         return build_envelope(
             kind=Kind.CANDIDATE,
             payload=CandidatePayload(
-                text=payload.text, terms=list(payload.terms), seed=seed,
+                text=payload.text, seed=seed,
                 retrieved=list(payload.retrieved),
             ),
             src=Node.DMN, dst=Node.JEV, id=base.id, ts=ts, epoch=epoch,

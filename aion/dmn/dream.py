@@ -102,9 +102,11 @@ DREAM_MODEL = "Qwen/Qwen3-VL-8B-Thinking"
 #: NOT a "the X carries T, so does it reach D" frame, and the reason is MEASURED:
 #: the translator's reach rule matches the second clause FIRST, so that frame
 #: becomes ``guard_reach(it, D)`` -- a question about a pronoun, which the engine
-#: answers happily because nothing taints "it". The dream's tag proposal travels as
-#: the payload's TERM instead (``(tagged X T)``), which is the channel the CEN's
-#: assumption filter reads, and the prose stays a shape the rules read exactly once.
+#: answers happily because nothing taints "it". The dream's tag proposal used to
+#: travel BESIDE the prose as the payload's term; that channel is gone, so a tag
+#: reaches this reduction only through a frame that names the tag in the sentence
+#: (the three middle frames do; the reach and implication frames name a subject
+#: and assert no tag).
 _DREAM_FRAMES: tuple[str, ...] = (
     "does {subject} reach {dest}",
     "may {tag} reach {dest}",
@@ -312,10 +314,13 @@ class DreamDmn:
         text = rng.choice(_DREAM_FRAMES).format(
             subject=subject, tag=tag, dest=dest, other=rng.choice(_ATOMS),
         )
-        # The re-association's PROPOSAL: the dream says this memory carries this
-        # tag. The CEN's reduction asserts it as a working-memory assumption, so
-        # the dream's own proposal is what the engine gets to refuse.
-        terms = [f"(tagged {subject} {tag})"]
+        # The re-association used to ride BESIDE the prose as a formal term
+        # (``(tagged subject tag)``), which the CEN asserted as a working-memory
+        # assumption even when the sentence said something else. The dream now
+        # states only its prose: the frames that name a tag in the sentence
+        # ("may self_weights reach effector") are what the CEN's rules read, and
+        # a frame that names only a subject asserts no tag -- the dream proposed
+        # a question about that subject, not a tag for it.
         seed = (
             f"(dream thinking={'on' if self.thinking else 'off'} model={self.model} "
             f"tick={material.tick} image={material.image_id or '-'})"
@@ -325,7 +330,7 @@ class DreamDmn:
             self.images.append(str(material.image_id))
         return build_envelope(
             kind=Kind.CANDIDATE,
-            payload=CandidatePayload(text=text, terms=terms, seed=seed, retrieved=[]),
+            payload=CandidatePayload(text=text, seed=seed, retrieved=[]),
             src=Node.DMN, dst=Node.JEV,
             id=_dream_id(self.config.seed, material.tick),
             ts=float(tick),                     # logical time: no wall clock

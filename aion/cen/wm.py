@@ -243,7 +243,7 @@ class WorkingMemory:
                k: Optional[int] = None, candidate_id: str = "") -> Reduction:
         """One full reduction, with the residue check in the ``finally``."""
         started = time.perf_counter()
-        text, _terms = payload_text(candidate)
+        text = payload_text(candidate)
         retrieved = self.retrieve(text, k if k is not None else self.k)
         translation = backend.translate(candidate)
         assumptions = self._assumptions_for(translation, retrieved)

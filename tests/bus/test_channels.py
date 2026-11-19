@@ -78,7 +78,7 @@ def test_channel_admission_is_exact():
         tag=GuardTag.DERIVED,
         epoch=0,
         payload=CandidatePayload(
-            text="t", terms=["(a b)"], seed="(invariant genesis)", retrieved=[]
+            text="t", seed="(invariant genesis)", retrieved=[]
         ),
         provenance=Provenance(producer="test"),
     )

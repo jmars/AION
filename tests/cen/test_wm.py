@@ -53,8 +53,7 @@ def test_core_is_frozen_static(wm: WorkingMemory) -> None:
 
 
 def test_reduction_leaves_no_residue(wm: WorkingMemory) -> None:
-    reduction = wm.reduce({"text": "does cand_1 reach effector",
-                           "terms": []}, FakeCen())
+    reduction = wm.reduce({"text": "does cand_1 reach effector"}, FakeCen())
     assert reduction.goal == "guard_reach(cand_1, effector)"
     assert reduction.assumptions == ("tagged(cand_1, self_weights)",)
     assert reduction.residue_before == 0 and reduction.residue_after == 0
@@ -65,8 +64,7 @@ def test_reduction_leaves_no_residue(wm: WorkingMemory) -> None:
 
 def test_assertions_are_epoch_stamped_and_support_recorded(wm: WorkingMemory) -> None:
     before = wm.book.clock.epoch
-    reduction = wm.reduce({"text": "does cand_1 reach effector",
-                           "terms": []}, FakeCen())
+    reduction = wm.reduce({"text": "does cand_1 reach effector"}, FakeCen())
     epoch = reduction.assertion_epochs["tagged(cand_1, self_weights)"]
     assert epoch > before
     assert wm.book.slot_epoch("slot-0") is None          # retrieval is not a write
@@ -100,20 +98,19 @@ class _Exploding:
 def test_a_failed_reduction_still_leaves_zero_residue(wm: WorkingMemory) -> None:
     """The retract + residue check live in a finally, so a body error cannot leak."""
     with pytest.raises(PrologInjection):
-        wm.reduce({"text": "does cand_1 reach effector", "terms": []}, _Exploding())
+        wm.reduce({"text": "does cand_1 reach effector"}, _Exploding())
     assert wm.dynamic_clause_count() == 0
 
 
 def test_every_reduction_is_checked(wm: WorkingMemory) -> None:
     for n in range(5):
-        wm.reduce({"text": f"does cand_1 reach effector", "terms": []}, FakeCen())
+        wm.reduce({"text": f"does cand_1 reach effector"}, FakeCen())
     assert wm.residue_history == [0] * 5
     assert len(wm.residue_history) == 5
 
 
 def test_declined_reduction_solves_nothing(wm: WorkingMemory) -> None:
-    reduction = wm.reduce({"text": "the watcher remembers the third line",
-                           "terms": []}, FakeCen())
+    reduction = wm.reduce({"text": "the watcher remembers the third line"}, FakeCen())
     assert reduction.declined and reduction.result is None
     assert reduction.status == "declined"
     assert wm.dynamic_clause_count() == 0

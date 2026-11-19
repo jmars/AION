@@ -35,7 +35,6 @@ PROV = Provenance(producer="test")
 def candidate_payload() -> CandidatePayload:
     return CandidatePayload(
         text="a river past the lattice",
-        terms=["(assoc river tick-1)"],
         seed="(invariant genesis)",
         retrieved=[1],
     )

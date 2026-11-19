@@ -218,21 +218,22 @@ class Provenance(BaseModel):
 
 
 class CandidatePayload(BaseModel):
-    """A DMN emission: associative text plus the formal terms it proposes."""
+    """A DMN emission: associative PROSE, and nothing formal.
+
+    The DMN proposes text.  There is deliberately no ``terms`` field: the
+    generator is associative, and the formal reading of what it said is the
+    CEN's job (``cen.translate`` canonicalises the prose and builds the goal
+    itself).  A terms channel would let the generator, which is the part of the
+    loop that cannot be trusted with the guard's vocabulary, hand the reducer
+    its assumptions -- and it did, until this unit removed it: the reach rule
+    asserted whatever tag the DMN declared beside a prose that need not say it.
+    """
 
     model_config = _FROZEN
 
     text: str
-    terms: list[str]
     seed: str
     retrieved: list[int]
-
-    @field_validator("terms")
-    @classmethod
-    def _terms_are_sexprs(cls, value: list[str]) -> list[str]:
-        for term in value:
-            require_sexpr(term, ground=False, what="candidate term")
-        return value
 
 
 class SemVecPayload(BaseModel):
