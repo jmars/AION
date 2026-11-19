@@ -12,6 +12,8 @@
 #            with a bounded journal, and the load vector's provenance
 #   Phase 4  dmn-feed: the DMN's association edge -- retrieve by the context key,
 #            decode, carry the used ids, reconsolidate on use, P23's selection ban
+#   Phase 4  dream: the DMN's sleeping half -- the day's text + images replayed with
+#            thinking ON, the CEN's verify-and-promote as the only door to memory
 #   Phase 4  thalamus: the event/attention layer (latency, ordering, arousal,
 #            timers, alarms, the vital class, topology + residue unchanged)
 #   Phase 4  drain: the flat-cost gate -- the working set bounded and non-growing
@@ -110,6 +112,13 @@ gate "Phase 4 world wiring"   scripts/check-world.sh
 # selection ban) -- so it means something only once the loop above is green.
 # Seconds (MEASURED 6 s), and it is the gate the feed's own suite rides.
 gate "Phase 4 DMN memory feed"  scripts/check-dmn-feed.sh
+
+# THE DREAM'S GATE IS UNCONDITIONAL AND AFTER THE FEED, because the dream is the
+# feed's OTHER half: it replays the day's material through the DMN with thinking ON
+# and enters memory only through the CEN's verify-and-promote, reconsolidating what
+# it used through the same feed. It means something only once the loop and the feed
+# above are green. ~14 s.
+gate "Phase 4 dream (the DMN's sleeping half)" scripts/check-dream.sh
 
 # THE THALAMUS GATE IS UNCONDITIONAL AND LAST, on purpose: it re-runs the stub
 # loop's golden hash (the topology claim) and then asserts the event/attention

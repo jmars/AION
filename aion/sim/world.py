@@ -756,6 +756,8 @@ class World:
         feed: Any = None,
         executor: Any = None,
         image_corpus: str | Path | None = None,
+        dream: Any = None,
+        dreamer: Any = None,
     ) -> None:
         import tempfile
         from pathlib import Path as _Path
@@ -873,6 +875,15 @@ class World:
 
         self.feed = feed if feed is not None else MemoryFeed(
             store=self.store, k=int(self.config.retrieval_k))
+        # THE DREAM SEAM (the sleeping half of the DMN, dmn/dream.py). Additive like
+        # the thalamus and the feed: a supplied ``DreamConfig`` (or a dreamer object
+        # itself) makes ``sleep()`` replay the day through the DMN with thinking ON
+        # and promote ONLY what the CEN verifies. None -- the default -- is an
+        # unwired sleep: no dream pass, no report line, and the cycle is
+        # byte-identical to what it was before this unit. ``dreamer`` is the seam
+        # itself (a stub, or the live twin), injected the way ``seeded_dmn`` is.
+        self.dream = dream
+        self.dreamer = dreamer
         self.server = server if server is not None else PrologServer()
         self.clock = EpochClock(self.state_dir)
         self.book = EpochBook(self.clock)
@@ -1613,8 +1624,16 @@ class World:
     def _load_history(self) -> list[list[float]]:
         return [list(record["load"]) for record in self.day]
 
-    def sleep(self, *, keep_tables: int = 16) -> Any:
+    def sleep(self, *, keep_tables: int = 16, dream: Any = None,
+              dreamer: Any = None) -> Any:
         """Run the maintenance pass (the mask is enforced by the bus, inside it).
+
+        THE DREAM (``dmn/dream.py``) rides here when a ``DreamConfig`` was supplied
+        at construction or to this call: the day's material -- text, the feed's
+        association material, the image references the ODE admitted -- is replayed
+        through the DMN with thinking ON, after the consolidation and before the
+        decay, and only what the CEN verifies becomes permanent. With neither, the
+        cycle runs exactly as it did before the unit existed.
 
         THE EARLY-WAKE CONSULTATION (#20). With a relay attached, the boundary asks
         it whether a VITAL event is pending and whether that event may end the quiet
@@ -1649,13 +1668,18 @@ class World:
             regulator=self.regulator,
             day=list(self.day),
             tables=self.tables,
+            feed=self.feed,
             state_dir=self.state_dir,
             cycle=self.cycle,
             tick=len(self.day),
             h=self.h,
             backend=self.backend,
         )
-        report = SleepCycle(keep_tables=keep_tables).run(context)
+        report = SleepCycle(
+            keep_tables=keep_tables,
+            dream=dream if dream is not None else self.dream,
+            dreamer=dreamer if dreamer is not None else self.dreamer,
+        ).run(context)
         self.cycle += 1
         self.h = self.regulator.initial_state(1)
         if self.thalamus is not None:

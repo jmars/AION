@@ -1,6 +1,6 @@
 """The sleep cycle: the session's maintenance pass, and where permanence lives.
 
-Six jobs, in the order they must happen:
+Seven jobs, in the order they must happen:
 
 1. **the sensory mask goes ON, and the BUS enforces it** -- not this module. The
    mask is a publish-time denial in the bus's admission step (the guard the bus
@@ -11,16 +11,23 @@ Six jobs, in the order they must happen:
 3. **the day's unresolved terms are replayed through the (fake) CEN offline** --
    a reduction that failed during waking gets a second reading with no gate and
    no residue cost.
-4. **verified rules are promoted to the VAE store AND to a next-boot baseline
+4. **the day's material is replayed through the DMN with thinking ON** -- the
+   dream (``dmn/dream.py``), and the half this cycle was missing. Its emissions
+   are CANDIDATES: they enter memory ONLY through the same verify-and-promote door
+   job 3 uses, a dream that fails verification is recorded and dropped, the dream
+   writes no slot, and the tabled subgoals it created are dropped unless the day
+   asked the same goal. ``dream=None`` (the default) leaves this job out
+   entirely, so an unwired sleep is byte-identical to what it was.
+5. **verified rules are promoted to the VAE store AND to a next-boot baseline
    file** the loader consults at session start (plan D5). Permanence lives in
    files and in the VAE, NEVER in the running engine: the assertions that carried
    a replay are retracted like every other reduction's, and the cycle ends by
    proving the engine is empty again.
-5. **the VAE decays unaccessed slots**, and the adapter regularisation runs.
+6. **the VAE decays unaccessed slots**, and the adapter regularisation runs.
    The regularisation is a CPU stub -- a proximal weight-decay step on the heads
    the CPU tier actually has -- and it says so, because pretrained LoRA adapters
    are the real tier and are not what this code touches.
-6. **h(t0) is reset and the day's load statistics recalibrate the operating
+7. **h(t0) is reset and the day's load statistics recalibrate the operating
    point**, and the epoch is bumped and persisted.
 
 The reset and the recalibration are separate claims and M5 measures them
@@ -55,6 +62,7 @@ __all__ = [
     "TableLRU",
     "load_baseline",
     "load_baseline_of",
+    "promoted_slot_id",
 ]
 
 #: The fraction of a session the gate should keep open -- the operating point the
@@ -91,6 +99,19 @@ class PromotedRule:
             "epoch": int(self.epoch),
             "verified_by": self.verified_by,
         }
+
+
+def promoted_slot_id(goal: str) -> str:
+    """The store id a promoted goal becomes at the next boot.
+
+    ONE rule in ONE place: :class:`SessionBootstrap` writes this id, and the dream
+    asks it whether a goal it just verified is ALREADY permanent -- a dream that
+    re-derived yesterday's rule must not promote it a second time (permanence is a
+    set, and a store that accreted one slot per dream would be the working set the
+    drain gate exists to keep flat).
+    """
+
+    return "promoted-" + hashlib.sha256(goal.encode("utf-8")).hexdigest()[:12]
 
 
 @dataclass(frozen=True)
@@ -265,9 +286,7 @@ class SessionBootstrap:
             return None
         if self.store is not None:
             for rule in self.baseline.promoted:
-                slot_id = "promoted-" + hashlib.sha256(
-                    rule.goal.encode("utf-8")
-                ).hexdigest()[:12]
+                slot_id = promoted_slot_id(rule.goal)
                 if slot_id in self.store:
                     continue
                 self.store.add(
@@ -302,6 +321,16 @@ def _fold_vector(vector: Any, dim: int) -> np.ndarray:
         out[index] = value
     norm = float(np.linalg.norm(out))
     return out if norm == 0.0 else out / norm
+
+
+def _dream_refusal(reduction: Any) -> str:
+    """Why a dream did not become a permanent rule -- one sentence, for the record."""
+
+    if reduction.declined:
+        return f"declined: {reduction.translation.detail or 'no canonical reading'}"
+    if reduction.status != "ok":
+        return f"the engine answered {reduction.status}"
+    return "not a ground closed fact"
 
 
 @dataclass
@@ -390,6 +419,10 @@ class SleepReport:
     residue_after: int = 0
     baseline_path: str = ""
     unbalanced: tuple[str, ...] = ()
+    #: The dream pass's own report (``dmn/dream.py``), or None when the cycle ran
+    #: unwired. Additive: every construction site that predates the dream keeps
+    #: working, and an unwired sleep carries no dream line at all.
+    dream: Any = None
 
     def as_lines(self) -> list[str]:
         lines = [
@@ -405,6 +438,8 @@ class SleepReport:
             f"reset delta {self.h_reset_delta:.6f}",
             f"  residue after the cycle: {self.residue_after} dynamic clause(s)",
         ]
+        if self.dream is not None:
+            lines.extend(self.dream.as_lines())
         if self.recalibration is not None:
             lines.append(
                 f"  recalibration: center {self.recalibration.center:.4f} "
@@ -435,6 +470,11 @@ class SleepContext:
     regulator: Any
     day: Sequence[dict[str, Any]] = ()
     tables: TableLRU = field(default_factory=TableLRU)
+    #: The memory feed the waking loop used (``dmn/feed.py``). The dream retrieves
+    #: and reconsolidates through THIS one when it is supplied, which is what makes
+    #: the R4 per-slot rate limit ONE budget across waking and dreaming instead of
+    #: two independent ones. None means the dream builds its own over ``store``.
+    feed: Any = None
     state_dir: str | os.PathLike = "."
     cycle: int = 0
     tick: int = 0
@@ -447,11 +487,17 @@ class SleepCycle:
     """The maintenance pass. One call per sleep; it never touches the bus's topology."""
 
     def __init__(self, *, keep_tables: int = 16, decay_grace: int = 4,
-                 decay_factor: float = 0.9, replay_limit: int = 24) -> None:
+                 decay_factor: float = 0.9, replay_limit: int = 24,
+                 dream: Any = None, dreamer: Any = None) -> None:
         self.keep_tables = int(keep_tables)
         self.decay_grace = int(decay_grace)
         self.decay_factor = float(decay_factor)
         self.replay_limit = int(replay_limit)
+        #: The dream, and the seam it plugs into. ``dream=None`` -- the default --
+        #: is an unwired sleep: job 4 does not run, no dream report is built, and
+        #: every number the cycle produced before this unit is unchanged.
+        self.dream = dream
+        self.dreamer = dreamer
 
     # -- the pass ---------------------------------------------------------- #
     def run(self, ctx: SleepContext) -> SleepReport:
@@ -471,10 +517,21 @@ class SleepCycle:
                 if ctx.server.query(goal).status in ("ok", "fail")
             )
 
-            # 3+4. replay the day's unresolved terms, promote what verifies
+            # 3. replay the day's unresolved terms; job 5 promotes what verifies
             promoted, replayed, verified = self._replay(ctx)
 
-            # 5. decay + regularisation
+            # 4. THE DREAM. The day's material -- text, the feed's association
+            # material, and the image references the ODE admitted -- replayed
+            # through the DMN with thinking ON, after the consolidation and BEFORE
+            # the decay (the slots the dream touches are then ACCESSED, and the
+            # decay must see that: a dream is use, not neglect). Its emissions are
+            # candidates, and the CEN's reduction is their only door.
+            dream = None
+            if self.dream is not None:
+                dream, dream_rules = self._dream(ctx, promoted)
+                promoted.extend(dream_rules)
+
+            # 6. decay + regularisation
             # The clock is the working memory's ACCESS clock (one bump per waking
             # tick, monotone across sessions), not ``ctx.tick``: that one is the
             # day index and restarts every session, so measuring a slot's stamp
@@ -486,7 +543,7 @@ class SleepCycle:
             )
             regularisation = self._regularise(ctx)
 
-            # 6. h reset + recalibration + epoch bump
+            # 7. h reset + recalibration + epoch bump
             baseline_h = load_baseline(ctx.regulator)
             reset_delta = float(np.linalg.norm(np.asarray(baseline_h, dtype=float) - h_before))
             recalibration = Recalibration.from_session(
@@ -540,6 +597,7 @@ class SleepCycle:
             recalibration=recalibration,
             residue_after=residue_after,
             baseline_path=str(path),
+            dream=dream,
         )
 
     # -- pieces ------------------------------------------------------------- #
@@ -584,6 +642,117 @@ class SleepCycle:
             )
             ctx.tables.promote(goal)
         return promoted, len(unresolved), verified
+
+    # -- the dream ---------------------------------------------------------- #
+    def _dream(self, ctx: SleepContext,
+               already: Sequence[PromotedRule]) -> tuple[Any, list[PromotedRule]]:
+        """Replay the day through the DMN with thinking ON, and verify every dream.
+
+        The order inside one memory is the law of this unit:
+
+        1. RETRIEVE by the memory's own context key, through the waking feed (cosine
+           only -- P23's selection ban binds here as it does in the day);
+        2. DREAM: the seam emits ONE candidate about this memory;
+        3. VERIFY: the working memory reduces it -- assert, tabled solve, retract,
+           residue == 0 -- and ONLY a ground goal the engine answered ``ok`` may be
+           promoted, through :meth:`_verifiable`, the SAME door the term replay uses.
+           A dream that fails is recorded with its reason and dropped: no slot, no
+           baseline row, no payload pointer (plan D5);
+        4. RECONSOLIDATE what the dream USED with the dream's context, under the R4
+           guards -- the richest blend a slot gets, and the one most likely to drift,
+           which is why the guards and not a promise decide.
+
+        Nothing here is caught. A reduction that RAISES is not a refused dream, it
+        is a broken engine (the residue leak raises inside ``WorkingMemory.reduce``
+        and must stop the cycle, not be counted as a dream outcome).
+
+        Returns the report and the rules to promote. The report's ``promoted`` is
+        the goal list; the rules carry the epoch and the support.
+        """
+
+        from ..dmn.dream import DreamReport, make_dreamer, replay_corpus
+
+        dreamer = self.dreamer if self.dreamer is not None else make_dreamer(self.dream)
+        corpus = replay_corpus(ctx.day, limit=int(self.dream.replay_limit))
+        feed = ctx.feed
+        if feed is None:
+            from ..dmn.feed import MemoryFeed
+
+            feed = MemoryFeed(store=ctx.store, k=int(self.dream.k))
+        before = dict(getattr(feed, "stats", {}) or {})
+        access_tick = int(ctx.working_memory.tick)
+        write_epoch = int(ctx.book.write_epoch)
+
+        report = DreamReport(thinking=bool(getattr(dreamer, "thinking", False)),
+                             model=str(getattr(dreamer, "model", "")),
+                             replayed=len(corpus),
+                             images=sum(1 for item in corpus if item.image_id),
+                             slots_before=len(ctx.store))
+        rules: list[PromotedRule] = []
+        promoted_goals: list[str] = []
+        refused: list[tuple[int, str]] = []
+        asked: list[str] = []
+        permanent = {rule.goal for rule in already}
+        for item in corpus:
+            context = item.context()
+            retrieval = feed.retrieve(context) if len(ctx.store) else None
+            envelope = dreamer.dream(item, tick=item.tick, epoch=write_epoch,
+                                     context=item.association)
+            report.emitted += 1
+            reduction = ctx.working_memory.reduce(
+                envelope.payload, ctx.backend, candidate_id=f"dream-{item.tick}"
+            )
+            if reduction.goal is not None:
+                asked.append(reduction.goal)
+            goal = self._verifiable(reduction)
+            if goal is None:
+                refused.append((item.tick, _dream_refusal(reduction)))
+            elif goal in permanent or goal in promoted_goals or \
+                    promoted_slot_id(goal) in ctx.store:
+                refused.append((item.tick, f"already permanent: {goal}"))
+            else:
+                support = next((term for term, slot_id in reduction.support.items()
+                                if term and slot_id), "")
+                rules.append(PromotedRule(
+                    goal=goal,
+                    support=support or f"dream:{item.tick}",
+                    epoch=int(reduction.assertion_epochs.get(support, write_epoch))
+                    if support else write_epoch,
+                    verified_by="dream",
+                ))
+                promoted_goals.append(goal)
+                permanent.add(goal)
+                report.verified += 1
+                ctx.tables.promote(goal)
+            if retrieval is not None:
+                feed.reconsolidate(retrieval, f"{context}\n{envelope.payload.text}",
+                                   access_tick, book=ctx.book)
+
+        # THE DREAM LEAVES NO WORKING SET. The subgoals it created are dropped --
+        # unless the DAY asked the same goal, which is the day's muscle memory and
+        # not the dream's to evict (dropping it would take the measured hit rate
+        # with it, and M6 is a waking claim).
+        for goal in dict.fromkeys(asked):
+            if goal in ctx.tables.last_seen:
+                continue
+            ctx.server.invalidate(goal)
+            report.tables_dropped += 1
+
+        report.promoted = tuple(promoted_goals)
+        report.refused = tuple(refused)
+        report.slots_after = len(ctx.store)
+        report.residue_after = int(ctx.working_memory.dynamic_clause_count())
+        after = dict(getattr(feed, "stats", {}) or {})
+        report.retrievals = int(after.get("retrievals", 0)) - int(before.get("retrievals", 0))
+        report.blends_accepted = int(after.get("blends_accepted", 0)) - int(before.get("blends_accepted", 0))
+        report.blends_rate_limited = int(after.get("blends_rate_limited", 0)) - int(before.get("blends_rate_limited", 0))
+        report.blends_snr_rejected = int(after.get("blends_snr_rejected", 0)) - int(before.get("blends_snr_rejected", 0))
+        diversity_n = int(after.get("diversity_n", 0)) - int(before.get("diversity_n", 0))
+        diversity_sum = float(after.get("diversity_sum", 0.0)) - float(before.get("diversity_sum", 0.0))
+        report.diversity = round(diversity_sum / diversity_n, 6) if diversity_n else 0.0
+        snr_sum = float(after.get("snr_sum", 0.0)) - float(before.get("snr_sum", 0.0))
+        report.mean_snr = round(snr_sum / report.blends_accepted, 6) if report.blends_accepted else 0.0
+        return report, rules
 
     @staticmethod
     def _verifiable(reduction: Any) -> Optional[str]:

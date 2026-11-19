@@ -15,6 +15,7 @@ from .cycle import (
     TableLRU,
     load_baseline,
     load_baseline_of,
+    promoted_slot_id,
     read_baseline,
     write_baseline,
 )
@@ -34,6 +35,7 @@ __all__ = [
     "TableLRU",
     "load_baseline",
     "load_baseline_of",
+    "promoted_slot_id",
     "read_baseline",
     "write_baseline",
 ]
