@@ -11,6 +11,8 @@
 #            timers, alarms, the vital class, topology + residue unchanged)
 #   Phase 4  drain: the flat-cost gate -- the working set bounded and non-growing
 #            across a long multi-cycle run, no free-energy ratchet, the P23 report
+#   Phase 4  effector: the Cmd interpreter -- the three-shape whitelist, parsed
+#            fail-closed, results to the blackboard and never back into the loop
 #
 # Exit status: nonzero on the FIRST failing gate. Nothing is skipped to make the
 # run look green, and nothing here needs the network, a model endpoint, a
@@ -99,6 +101,12 @@ gate "Phase 4 thalamus"       scripts/check-thalamus.sh
 # it is the one that can only mean something once everything above it is green --
 # a flat working set on a broken loop is not a measurement.
 gate "Phase 4 drain (flat cost)" scripts/check-drain.sh
+
+# THE EFFECTOR GATE IS UNCONDITIONAL AND AFTER THE DRAIN. It consumes what the
+# loop above emits -- the `effector` channel's one admitted edge, CEN->EFFECTOR:CMD
+# -- so it means something only once a loop is producing them. Seconds, and the
+# only gate that asserts anything was ever ACTED on.
+gate "Phase 4 effector (the Cmd interpreter)" scripts/check-effector.sh
 
 end=$(date +%s)
 echo
