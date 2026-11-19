@@ -7,6 +7,9 @@
 #   Phase 2  CEN translation loop over tabled Prolog, residue == 0 per reduction
 #   Phase 3  calibrated Judge + Neural ODE regulator (ECE, phase plane, stiffness)
 #   Phase 4  end-to-end: wake -> sleep -> wake, free energy, G1-G4, M1-M7
+#   Phase 4  world wiring: the daytime image edge through the ODE's admission, the
+#            relay's TIMER/ALARM intakes, the early wake, the effector subscription
+#            with a bounded journal, and the load vector's provenance
 #   Phase 4  dmn-feed: the DMN's association edge -- retrieve by the context key,
 #            decode, carry the used ids, reconsolidate on use, P23's selection ban
 #   Phase 4  thalamus: the event/attention layer (latency, ordering, arousal,
@@ -92,6 +95,14 @@ else
 fi
 
 AION_E2E_SKIP_CHAIN=1 gate "Phase 4 end-to-end" scripts/check-e2e.sh
+
+# THE WORLD-WIRING GATE IS UNCONDITIONAL AND AFTER THE E2E. It drives the same
+# World the e2e does, with the four wiring pieces supplied: the daytime image edge
+# (a reference through the ODE's admission into the DMN), the relay's TIMER and
+# ALARM intakes, the early wake, the effector subscription (refusals flowing, the
+# journal bounded), and the load vector's provenance. Every claim is additive: an
+# unwired world is what the gates above already measure. ~25 s.
+gate "Phase 4 world wiring"   scripts/check-world.sh
 
 # THE DMN MEMORY FEED'S GATE IS UNCONDITIONAL AND AFTER THE E2E. It drives one
 # 220-tick session on an ingested store and asserts the association edge (retrieve

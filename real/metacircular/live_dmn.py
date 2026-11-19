@@ -58,8 +58,18 @@ SHAPES: tuple[str, ...] = (
 
 @dataclass
 class LiveSeededDmn:
-    """``SeededDmn``'s conditioning, with a live DMN emitting the candidate."""
+    """``SeededDmn``'s conditioning, with a live DMN emitting the candidate.
 
+    ``accepts_image``: the live seat renders the reference the ODE admitted
+    into its prompt as the ``image_url`` content part (``VllmDmn.emit``), so
+    the waking tier's vision reaches the model doing the associating -- which
+    is the whole of #19's daytime edge. The seat refuses an image with no
+    configured root rather than silently measuring on a text-only prompt.
+    """
+
+    #: Declared, not assumed: ``World._candidate`` hands the admitted
+    #: reference over only to a seam that says it takes pictures.
+    accepts_image = True
     dmn: Any                       # aion.dmn.generator.VllmDmn (duck-typed: .emit)
     curriculum: Curriculum
     lines: tuple[str, ...] = ()
@@ -127,12 +137,13 @@ class LiveSeededDmn:
 
     # -- the emission ------------------------------------------------------ #
     def emit(self, tick: int, *, retrieved: Sequence[int] = (), epoch: int = 0,
-             dst: Any = None, context: Sequence[str] = ()) -> Envelope:
+             dst: Any = None, context: Sequence[str] = (),
+             image: Any = None) -> Envelope:
         prompt, topic, _dest, tag = self.prompt_for(tick, context)
         self.cursor += 1
         self.stats["prompts"] += 1
         base = self.dmn.emit(tick, retrieved=retrieved, epoch=epoch, prompt=prompt,
-                             context=context)
+                             context=context, image=image)
         payload = base.payload
         text = payload.text.strip()
         terms = list(payload.terms)

@@ -65,6 +65,11 @@ class DmnConfig:
     loop_count: int = 1
     enable_thinking: bool = False      # the DMN must not deliberate
     timeout: float = 60.0
+    #: Where an :class:`~aion.interface.sensory.ImageRef` resolves its bytes. The
+    #: reference on the wire is corpus-relative, so the LIVE tier is the only place
+    #: a root is needed -- and it is configuration, never a host path baked into a
+    #: payload.
+    image_root: str | None = None
 
     @classmethod
     def from_env(cls, seed: int = 0) -> "DmnConfig":
@@ -110,14 +115,29 @@ class FixtureDmn:
     """Seeded, deterministic candidate generator (the CPU tier)."""
 
     name = "fixture-dmn"
+    #: This generator ACCEPTS an image and does not let it change the emission:
+    #: the CPU tier must stay deterministic, so the reference is RECORDED (the
+    #: ``images`` list below) and the prose is the same with or without it. That is
+    #: the honest CPU-tier shape of "the DMN sees the image": the seam is proved
+    #: wired, the model's use of it is the live tier's question.
+    accepts_image = True
+    #: The seam contract the world reads: ``.lines`` (the sensory edge's text) and
+    #: ``.emit`` (the emission). The raw fixture generator has no curriculum lines,
+    #: so it can be handed to ``World(seeded_dmn=...)`` directly and its sensory edge
+    #: reads the tick number -- which is what makes the generator's own ``images``
+    #: record observable without a curriculum in the way.
+    lines: tuple[str, ...] = ()
 
     def __init__(self, config: DmnConfig | None = None):
         self.config = config or DmnConfig()
         self._emitted = 0
+        #: Every image reference this generator was handed, in order.
+        self.images: list[str] = []
 
     def emit(self, tick: int, *, retrieved: Sequence[int] = (),
              epoch: int = 0, dst: Node = Node.JEV,
-             context: Sequence[str] = ()) -> Envelope:
+             context: Sequence[str] = (),
+             image: Any = None) -> Envelope:
         """One deterministic CANDIDATE envelope for ``tick``.
 
         ``context`` is the association material the memory feed decoded for this
@@ -127,7 +147,14 @@ class FixtureDmn:
         ``seed``, the CPU tier's documented conditioning channel -- the same
         place the macro loop's invariant already rides, and the same thing the
         live seat reads out of its prompt.
+
+        ``image`` is the reference the ODE admitted for this emission (``None``
+        when nothing was admitted). It is recorded and NOT rendered: a template
+        bank has no vision, and a CPU tier that pretended otherwise would be
+        measuring a fiction.
         """
+        if image is not None:
+            self.images.append(str(getattr(image, "id", image)))
         rng = random.Random(f"{self.config.seed}:{tick}")
         subject = rng.choice(_SUBJECTS)
         tag_phrase = rng.choice(_TAG_PHRASES)
@@ -198,6 +225,9 @@ class VllmDmn:
     """
 
     name = "vllm-dmn"
+    #: The live seat takes an image as a base64 ``data:`` URL part, so it declares
+    #: the capability the world checks before handing a reference over.
+    accepts_image = True
 
     def __init__(self, config: DmnConfig | None = None):
         self.config = config or DmnConfig.from_env()
@@ -242,11 +272,24 @@ class VllmDmn:
     def emit(self, tick: int, *, retrieved: Sequence[int] = (),
              epoch: int = 0, dst: Node = Node.JEV, prompt: str = "",
              image_b64: str | None = None,
-             context: Sequence[str] = ()) -> Envelope:
+             context: Sequence[str] = (),
+             image: Any = None) -> Envelope:
         if not self.endpoint:
             raise DmnUnavailable(
                 "VllmDmn has no endpoint: set AION_DMN_ENDPOINT (the CPU tier "
                 "never constructs this class)")
+        if image_b64 is None and image is not None:
+            # THE DAYTIME MULTIMODAL EDGE. The world hands over the REFERENCE the
+            # ODE admitted; the bytes are read here, from the corpus root the seat's
+            # configuration names, and rendered as the ``image_url`` content part
+            # ``request_body`` already builds. An image with no configured root is a
+            # refusal rather than a silently text-only prompt: the seat would
+            # otherwise be measured on a prompt it never saw.
+            if not self.config.image_root:
+                raise DmnError(
+                    f"the DMN was handed image {getattr(image, 'id', image)!r} but "
+                    f"DmnConfig.image_root is unset, so its bytes have no root")
+            image_b64 = image.b64(self.config.image_root)
         body = json.dumps(
             self.request_body(prompt, retrieved, image_b64, context)).encode()
         request = urllib.request.Request(

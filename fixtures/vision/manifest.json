@@ -1,0 +1,64 @@
+{
+  "count": 6,
+  "generator": "fixtures/vision/generate.py",
+  "images": [
+    {
+      "bytes": 87,
+      "height": 16,
+      "id": "img-2ca3003e347d0604",
+      "media_type": "image/png",
+      "path": "border.png",
+      "sha256": "2ca3003e347d060497940083899b68146788855f48c5cf43fcd89f49a45f6c67",
+      "width": 16
+    },
+    {
+      "bytes": 86,
+      "height": 16,
+      "id": "img-e7b2f5ff4d0331d8",
+      "media_type": "image/png",
+      "path": "checker.png",
+      "sha256": "e7b2f5ff4d0331d806d8b6df539a274452fcadd7eda453c484f49cb27a9afbae",
+      "width": 16
+    },
+    {
+      "bytes": 92,
+      "height": 16,
+      "id": "img-798e882c2b2442dc",
+      "media_type": "image/png",
+      "path": "cross.png",
+      "sha256": "798e882c2b2442dce37cb37202076e730dbd9a4baf824c0b59012c61cf6d20dd",
+      "width": 16
+    },
+    {
+      "bytes": 463,
+      "height": 16,
+      "id": "img-bc9854f99dbe38c1",
+      "media_type": "image/png",
+      "path": "gradient.png",
+      "sha256": "bc9854f99dbe38c18f0ae3d55ad8fc7583c03b645fdc7be1ee68524a2888871e",
+      "width": 16
+    },
+    {
+      "bytes": 833,
+      "height": 16,
+      "id": "img-d5fa855d42c35ab0",
+      "media_type": "image/png",
+      "path": "noise.png",
+      "sha256": "d5fa855d42c35ab0e879d06b4d4918b22a42a92931256989bd4d97d28a4829fb",
+      "width": 16
+    },
+    {
+      "bytes": 83,
+      "height": 16,
+      "id": "img-0d8a8a6ea81f8c0b",
+      "media_type": "image/png",
+      "path": "stripes.png",
+      "sha256": "0d8a8a6ea81f8c0b73b5070eee81beb7ec6792e15d7320b6f798f7baac056262",
+      "width": 16
+    }
+  ],
+  "size": [
+    16,
+    16
+  ]
+}

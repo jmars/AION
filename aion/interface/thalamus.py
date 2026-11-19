@@ -501,6 +501,11 @@ class Thalamus:
         self.last_refusal: str | None = None
         self.attentions: list[ThalamusAttention] = []
         self.crossed = 0
+        #: The image reference the WORLD attached for the next crossing. The queue
+        #: carries event TEXT, so an image is not an event: it is a payload the next
+        #: burst carries alongside the vector it was coalesced from, and it is
+        #: consumed by exactly one crossing (see :meth:`attach_image`).
+        self.image: Any = None
 
     # -- binding ------------------------------------------------------------ #
 
@@ -514,6 +519,20 @@ class Thalamus:
         return self
 
     # -- intake ------------------------------------------------------------- #
+
+    def attach_image(self, image: Any) -> None:
+        """Hand the relay the image reference its next crossing should carry.
+
+        The relay's queue is a queue of EVENTS (text, class, urgency); an image is
+        not one. So the world -- which owns the day's vision -- attaches the
+        reference here before it pumps, and the next crossing's stimulus carries it
+        alongside the vector (``sensory.Stimulus.image``). It is consumed by exactly
+        one crossing and then cleared, so no picture is delivered twice and none is
+        delivered by a tick that did not cross. ``None`` detaches (the world taking
+        the reference back because its own edge crossed this tick instead).
+        """
+
+        self.image = image
 
     def submit(self, event: Event, *, tick: int | None = None) -> Event:
         """Score and queue one event. Deny-bias: an escalated tag is quarantined."""
@@ -844,7 +863,7 @@ class Thalamus:
 
     def _coalesce(self, drained: Sequence[Event]) -> Stimulus:
         stimuli = [self.encoder.encode(event.text) for event in drained]
-        return combine(
+        stimulus = combine(
             stimuli,
             passthrough={
                 "events": [event.id for event in drained],
@@ -853,7 +872,13 @@ class Thalamus:
                 "arousal": round(self.arousal, 9),
             },
             parents=tuple(event.id for event in drained),
+            # The day's picture rides the burst it belongs to, and only once: the
+            # reference is consumed here, so the next crossing starts text-only
+            # unless the world attaches another.
+            image=self.image,
         )
+        self.image = None
+        return stimulus
 
     def _envelope(self, stimulus: Stimulus, tick: int) -> Envelope:
         """The ONE edge: SENSORY -> ODE, EXTERNAL, on the existing channel."""

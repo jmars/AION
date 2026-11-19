@@ -324,6 +324,13 @@ def code_key(vector: Any, dim: int) -> np.ndarray:
 class SeededDmn:
     """The generator seam: emissions conditioned on a PERSISTING context.
 
+    ``accepts_image``: the reference the ODE admitted rides the emission the
+    same way the association material does -- the fixture records it, the
+    template below records its ID on the SEED, never in the prose (the prose is
+    the translator's vocabulary: an image reference in it moved the measured
+    goal vocabulary). A seam that does not take pictures declares nothing and
+    the world never offers one.
+
     Why this exists and why it is not the fixture generator. ``FixtureDmn``
     samples uniformly over its template bank, which is right for measuring a
     translator and wrong for measuring muscle memory: a uniform sampler over a
@@ -356,6 +363,9 @@ class SeededDmn:
     #: the cache works needs a workload where questions persist -- and both numbers
     #: are printed (this one, and the unbiased sampler's).
     focus: int = 8
+    #: The world checks this before handing over the image reference the ODE
+    #: admitted (``World._candidate``): the capability is declared, not assumed.
+    accepts_image = True
     unbiased: bool = False
     topics: tuple[str, ...] = ("cand_1", "cand_2", "cand_3", "cand_4", "cand_5", "cand_6")
     destinations: tuple[str, ...] = (
@@ -455,13 +465,14 @@ class SeededDmn:
         return best_topic or self.topics[phase % len(self.topics)]
 
     def emit(self, tick: int, *, retrieved: Sequence[int] = (), epoch: int = 0,
-             dst: Any = None, context: Sequence[str] = ()) -> Envelope:
+             dst: Any = None, context: Sequence[str] = (),
+             image: Any = None) -> Envelope:
         from ..bus.envelope import CandidatePayload, Kind, Node
         from ..guard.tags import build_envelope
 
         if self.unbiased:
             return self.dmn.emit(tick, retrieved=retrieved, epoch=epoch,
-                                 context=context)
+                                 context=context, image=image)
 
         # ONE question per focus window: the template AND its operands are derived
         # from the same phase, so "the generator is working on this question" is
@@ -492,6 +503,12 @@ class SeededDmn:
         seed = f"{self.seed_prefix}:{tick}:{line[:60]}"
         if context:
             seed = f"{seed}|assoc:{len(context)}:{context[0][:60]}"
+        if image is not None:
+            # The picture's ID rides the SEED -- the conditioning channel, never
+            # the prose (see the class docstring): the record that this emission
+            # was associated with the image the ODE admitted, without moving one
+            # word the translator reads.
+            seed = f"{seed}|img:{image.id}"
         return build_envelope(
             kind=Kind.CANDIDATE,
             payload=CandidatePayload(

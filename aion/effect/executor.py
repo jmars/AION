@@ -44,6 +44,7 @@ from __future__ import annotations
 import hashlib
 import re
 import urllib.request
+from collections import deque
 from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -57,6 +58,7 @@ __all__ = [
     "EffectRefused",
     "Executor",
     "ExecutorConfig",
+    "JOURNAL_CAPACITY",
     "Refusal",
     "SHAPES",
 ]
@@ -107,6 +109,15 @@ _WRITE_FUNCTORS: frozenset[str] = frozenset(
 #: the transport gets a deadline rather than the caller's patience.
 FETCH_TIMEOUT_S = 5.0
 
+#: THE JOURNAL IS A RING, and the count is monotone. A long subscribed run refuses
+#: one command per admitted tick (the loop's own ``(emit slot-N)`` shape is not on
+#: the whitelist), so an unbounded list would grow the executor's working set in the
+#: run's length -- exactly the P33/P34 hole the drain gate exists to close. The ring
+#: keeps the NEWEST ``JOURNAL_CAPACITY`` refusals (what a diagnosis reads) and
+#: ``Executor.refusals`` counts every one ever made, so nothing is lost that a count
+#: carries and nothing grows that the run could grow.
+JOURNAL_CAPACITY = 256
+
 _IDENT_START = re.compile(r"[A-Za-z_]")
 _IDENT_PART = re.compile(r"[A-Za-z0-9_]")
 
@@ -147,8 +158,13 @@ class Executor:
     fetch: Callable[[str], str] | None = None
     #: Where results land.  A fresh empty blackboard when not supplied.
     workspace: Workspace = field(default_factory=Workspace)
-    #: Every refusal, oldest first.  Bounded only by the run's own length.
-    journal: list[Refusal] = field(default_factory=list)
+    #: The NEWEST refusals, oldest first inside the window: a fixed-capacity ring,
+    #: so a long run's memory is flat in the run's length (see JOURNAL_CAPACITY).
+    journal: deque[Refusal] = field(
+        default_factory=lambda: deque(maxlen=JOURNAL_CAPACITY))
+    #: Every refusal ever made, monotone. The ring bounds the memory; this bounds
+    #: nothing and loses nothing.
+    refusals: int = 0
     executed: int = 0
 
     def __post_init__(self) -> None:
@@ -305,13 +321,16 @@ class Executor:
         self.journal.append(
             Refusal(sexpr=sexpr, reason=reason, envelope_id=envelope_id)
         )
+        self.refusals += 1
 
     @property
     def refused(self) -> int:
-        return len(self.journal)
+        """Every refusal this executor ever made (monotone; the ring only trims)."""
+
+        return int(self.refusals)
 
     def reasons(self) -> list[str]:
-        """Every refusal reason, oldest first -- the gate's readable evidence."""
+        """The refusal reasons still in the ring, oldest first -- the readable evidence."""
 
         return [entry.reason for entry in self.journal]
 

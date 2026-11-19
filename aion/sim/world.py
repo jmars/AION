@@ -17,6 +17,7 @@ import hashlib
 import json
 import random
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from ..bus.bus import Bus
@@ -416,6 +417,26 @@ caller's discretion):
   envelope addressed to the ODE is refused by that same guard, so the sensory
   mask is a property of the bus rather than a promise by the loop.
 
+THE WIRING THIS SECTION OWNS (all additive, all behind a kwarg or a config field
+whose default is the old behaviour):
+
+* **the daytime image edge** (#19) -- ``image_corpus=`` + ``SimConfig.image_period``:
+  a reference rides the sensory payload ALONGSIDE the 8-dim stimulus, the gate's
+  admission decision admits or holds the PAIR, and only an admitted reference is
+  latched into the DMN's next emission (offered only to a seam that declares
+  ``accepts_image`` -- every shipped seam does, and the seed -- never the prose --
+  carries the ID; with no corpus configured, the default, no reference exists and
+  the emission is byte-identical);
+* **the relay's intakes** (#20) -- ``thalamus=``: the tick's Cmd is offered to
+  ``schedule_cmd`` (a deferred Cmd becomes a TIMER that fires at its own tick), the
+  telemetry row the tick just wrote is read back by ``poll_telemetry`` (a crossed
+  threshold becomes an ALARM event), and ``sleep`` consults ``wake_decision`` for
+  the vital class (the flag decides; maintenance always runs);
+* **the effector subscription** (#17) -- ``executor=``: one ``attach`` call, so a
+  supplied interpreter consumes the channel the loop already emits on. What it does
+  with the loop's ``(emit slot-N)`` is its own contract (refused, journaled, and the
+  journal is a bounded ring -- the executor's own unit).
+
 The CPU tier is the tier this code runs: the DMN is the fixture generator, the
 CEN is the deterministic translator, the guard binary is the real Lean one. The
 real-tier substitutions are one line each and are named where they occur.
@@ -493,6 +514,16 @@ class SimConfig:
     head_fit_interval: int = 10
     recursion_bound: int = RECURSION_BOUND
     max_envelopes: int = MAX_ENVELOPES_PER_TICK
+    #: How often a sensory payload carries an image REFERENCE (0 = never, the
+    #: shipped default). ``P`` means every ``P``-th tick carries the next corpus
+    #: entry, so the day's vision is a deterministic function of the tick number --
+    #: no clock, no camera, no RNG.
+    image_period: int = 0
+    #: A deferred Cmd (the TEA "do at t+delta" pattern as DATA) when a thalamus is
+    #: attached: the loop emits ``(after-ticks N)`` instead of ``(emit slot-N)`` and
+    #: the relay schedules the TIMER that fires it at ``t + N``. 0 -- the default --
+    #: emits the Cmd it always emitted, so an unwired world is byte-identical.
+    cmd_deferral: int = 0
 
 
 @_dataclass(frozen=True)
@@ -523,6 +554,10 @@ class TickRecord:
     inferences: int
     invariant: str
     emission: str
+    #: The image reference the ODE admitted for this tick's stimulus, if any (the
+    #: id only: the record is the DMN's own, like the feed's retrieved slot ids --
+    #: ``CandidatePayload`` is frozen and a widening of the bus is not this unit's).
+    image: str | None = None
 
 
 @_dataclass(frozen=True)
@@ -557,6 +592,10 @@ class WakeReport:
     #: builds a WakeReport of its own -- working unchanged.
     retrieval_diversity: float = 0.0
     reconsolidations: int = 0
+    #: The daytime image edge's two counters: how many image references the ODE's
+    #: admission decision let through to the DMN, and how many it held back.
+    images_admitted: int = 0
+    images_refused: int = 0
 
     @property
     def success_rate(self) -> float:
@@ -602,6 +641,9 @@ class WakeReport:
             f"(mean pairwise cosine of the k hits; a PRINT -- P23's failure shape is "
             f"concentration, never a bar), {self.reconsolidations} slot(s) "
             f"reconsolidated on use",
+            f"  daytime image edge: {self.images_admitted} reference(s) admitted by the "
+            f"ODE's gate, {self.images_refused} held back (an image the gate does not "
+            f"admit never reaches the DMN)",
         ]
         return lines
 
@@ -712,6 +754,8 @@ class World:
         seeded_dmn: Any = None,
         thalamus: Any = None,
         feed: Any = None,
+        executor: Any = None,
+        image_corpus: str | Path | None = None,
     ) -> None:
         import tempfile
         from pathlib import Path as _Path
@@ -772,6 +816,49 @@ class World:
         self.thalamus = thalamus
         if thalamus is not None:
             thalamus.bind(bus=self.bus, guard=self.guard)
+        # THE EFFECTOR SUBSCRIPTION (#17's last edge). Additive like the thalamus
+        # and the feed: a supplied executor subscribes to the channel the loop
+        # already emits on, and with none the bus has one subscriber fewer -- the
+        # loop's Cmds are then published and consumed by nobody, exactly as before.
+        # What the executor DOES with them is its own contract: the loop's
+        # ``(emit slot-N)`` is not a whitelisted shape, so a subscribed executor
+        # refuses every command the live loop emits (measured, by design) and the
+        # refusal lands in its bounded journal.
+        self.executor = executor
+        if executor is not None:
+            # TWO subscriptions, and the second is the one that fires. The loop
+            # publishes its Cmd on ``cen_out`` -- which admits the very same edge the
+            # ``effector`` channel admits (CEN -> EFFECTOR : CMD) -- so the executor's
+            # own door is attached as its contract says, and the channel the loop
+            # ACTUALLY uses is forwarded to it. Moving the loop's publish to the other
+            # channel would move the trace, which this unit may not do; forwarding is
+            # the additive form.
+            executor.attach(self.bus)
+            self.bus.subscribe("cen_out", self._forward_cmd)
+        # THE DAYTIME IMAGE CORPUS (#19). A corpus root is loaded and
+        # digest-verified HERE (fail-closed at construction, not mid-session), and
+        # the tick hands one reference per ``image_period`` ticks to the sensory
+        # edge. No corpus -- the default -- means no reference ever rides a
+        # stimulus and the tick is byte-for-byte what it was.
+        # The root a LIVE seat's ``DmnConfig.image_root`` should name: the reference
+        # on the wire is relative to it.
+        self.image_root = str(image_corpus) if image_corpus is not None else None
+        self.image_corpus: tuple[Any, ...] = ()
+        if image_corpus is not None:
+            from ..interface.sensory import load_corpus
+
+            self.image_corpus = load_corpus(image_corpus)
+        #: The last image reference the ODE's gate ADMITTED. The DMN's next
+        #: emission is conditioned on it, which is what makes "an image the gate
+        #: does not admit never reaches the DMN" a property of the ordering rather
+        #: than a promise: the latch is written only inside the admitted branch.
+        self._admitted_image: Any = None
+        self.images_admitted = 0
+        self.images_refused = 0
+        #: The sleep boundary's consultation of the relay's vital class (the flag
+        #: decides; ``maintenance_required`` is always true).
+        self.woke_early = False
+        self.wake_reason = ""
         self.renderer = renderer if renderer is not None else Renderer()
         self.workspace = Workspace()
         self.store = store if store is not None else MemoryStore()
@@ -881,12 +968,34 @@ class World:
 
     def _load_vector(self, *, goal: str | None, inferences: int, goal_size: int,
                      pending: int) -> list[float]:
-        """The four load channels, from THIS tick's telemetry.
+        """The four load channels, from THIS tick's telemetry -- traced to its source.
 
-        ``translate_ms`` is the goal's size rather than a clock reading: a wall
-        clock would make a session unreproducible and the gate has to be able to
-        re-run one. The real tier measures the endpoint and the channel means the
-        same thing there.
+        PROVENANCE, MEASURED (piece #25, and the docstring below was WRONG before it
+        was traced; what follows is what the code does):
+
+        ============  ==============================================  =============
+        channel       source                                          real?
+        ============  ==============================================  =============
+        queue_depth   ``0 if admitted else 1`` -- the tick's own        loop counter
+                      admission outcome
+        miss          ``goal not in self._sent_goals`` -- the loop's    loop counter
+                      own session-local set of goals it has asked
+        solver_steps  ``reduction.result.inferences`` -- the ENGINE's   REAL engine
+                      own inference count for the query it answered    telemetry
+        translate_ms  ``len(goal or "")`` -- the goal's SIZE            loop counter
+        ============  ==============================================  =============
+
+        So three of the four are the loop's own counters and ONE (the inference
+        count) is the Prolog engine's measured work. ``translate_ms`` is the goal's
+        size rather than a clock reading because a wall clock would make a session
+        unreproducible and the gate has to be able to re-run one -- but the claim
+        that "the real tier measures the endpoint and the channel means the same
+        thing there" was NEVER TRUE: the live tier (``real/metacircular/harness.py``)
+        drives this same ``tick`` and therefore the same four counters, so both tiers
+        feed the same provenance. Making ``translate_ms`` the CEN's measured latency
+        is a real change to the load vector and would move F on the live tier, which
+        is a re-derivation question for a pre-registered run -- not a retune in a
+        wiring unit. Recorded, not wired.
         """
 
         miss = 1.0 if (goal is None or goal not in self._sent_goals) else 0.0
@@ -896,6 +1005,54 @@ class World:
             round(min(1.0, inferences / 64.0), 9),
             round(min(1.0, goal_size / 24.0), 9),
         ]
+
+    def _forward_cmd(self, envelope: Envelope) -> None:
+        """The bus callback that hands the loop's OWN Cmd publish to the executor.
+
+        Only a CMD addressed to the EFFECTOR crosses: ``cen_out`` also carries the
+        macro loop's invariant and the renderer's line, and forwarding those would
+        fill the journal with refusals for envelopes the executor was never meant to
+        see (it refuses a non-CMD envelope by design, and that refusal is a real one
+        only when something addressed it).
+        """
+
+        if self.executor is None:
+            return
+        if envelope.kind is Kind.CMD and envelope.dst is Node.EFFECTOR:
+            self.executor.execute(envelope)
+
+    def _image_for_tick(self, tick: int) -> Any:
+        """The image reference this tick's stimulus carries, if any.
+
+        Deterministic in the tick number and the corpus order: with
+        ``image_period=P > 0`` every P-th tick carries the next corpus entry, so a
+        session's vision is a function of its length and the corpus -- no clock, no
+        camera, no RNG. ``image_period=0`` (the default) or no corpus means no tick
+        ever carries one.
+        """
+
+        period = int(self.config.image_period)
+        if period <= 0 or not self.image_corpus:
+            return None
+        if tick % period != 0:
+            return None
+        return self.image_corpus[(tick // period) % len(self.image_corpus)]
+
+    def _cmd(self, tick: int) -> str:
+        """The Cmd the CEN emits this tick -- data, and (optionally) a deferral.
+
+        ``(emit slot-N)`` is the shape the loop has always emitted (the channel's
+        topology fixture: not whitelisted, refused by design). With a relay attached
+        and ``cmd_deferral=N > 0`` the Cmd becomes the TEA deferral ``(after-ticks
+        N)`` -- "do at t+delta", as DATA the host interprets -- and the relay
+        schedules the TIMER that fires it N ticks later. Without a relay the shape
+        never changes, so an unwired world is byte-identical.
+        """
+
+        delay = int(self.config.cmd_deferral)
+        if self.thalamus is not None and delay > 0:
+            return f"(after-ticks {delay})"
+        return f"(emit slot-{tick % 128})"
 
     # -- one waking tick ---------------------------------------------------- #
     async def tick(self, tick: int) -> TickRecord:
@@ -920,6 +1077,13 @@ class World:
 
         # 0. the sensory edge: input reaches the loop ONLY here, as a stimulus
         line = self.seeded_dmn.lines[tick % len(self.seeded_dmn.lines)] if self.seeded_dmn.lines else f"tick {tick}"
+        image = self._image_for_tick(tick)
+        if self.thalamus is not None:
+            # The day's reference is offered to the relay BEFORE it drains: if a
+            # burst crosses, the burst carries it. If none does, the world takes it
+            # back below and its own edge carries it -- exactly one edge per tick
+            # carries the picture, and neither edge carries it twice.
+            self.thalamus.attach_image(image)
         attention = await self.thalamus.pump(tick, epoch=epoch) if self.thalamus is not None else None
         stimulus = None
         if attention is not None and attention.inject_stimulus is not None:
@@ -930,8 +1094,15 @@ class World:
             stimulus = attention.inject_stimulus
             self.attention = attention
             self._tick_counts["sensory"] = self._tick_counts.get("sensory", 0) + 1
+            # The reference the crossing carried (if any) is the tick's reference:
+            # the latch below then admits or holds it like any other.
+            image = stimulus.image
         else:
-            stimulus = self.sensory.encode({"tick": tick, "text": line})
+            if self.thalamus is not None:
+                # The relay did not cross, so it keeps nothing: the reference is the
+                # world's own edge's to carry this tick.
+                self.thalamus.attach_image(None)
+            stimulus = self.sensory.encode({"tick": tick, "text": line}, image=image)
             try:
                 await self._pub(
                     "sensory", kind=Kind.SENSORY, payload=stimulus.as_payload(),
@@ -992,6 +1163,17 @@ class World:
             and decision.admission_score >= self.admission_bar(action)
             and not decision.sensory_mask
         )
+        # THE IMAGE'S ADMISSION LATCH. The stimulus and its reference enter the
+        # gate as ONE pair: the tick's image is latched only when the gate ADMITTED
+        # this tick, and is counted as held back otherwise. That is the whole of
+        # "an image the ODE does not admit does not reach the DMN" -- the DMN reads
+        # the latch, and the latch is written here and nowhere else.
+        if image is not None:
+            if admitted:
+                self._admitted_image = image
+                self.images_admitted += 1
+            else:
+                self.images_refused += 1
 
         record_extra: dict[str, Any] = {
             "goal": None, "rule": "not-admitted", "ok": False, "residue": 0,
@@ -1016,15 +1198,24 @@ class World:
         #    effector, a formal line to the renderer -- and no way back in.
         invariant = record_extra.pop("invariant", self.invariant)
         depth = record_extra.pop("depth", 1)
+        cmd = self._cmd(tick)
         if admitted:
             await self._pub(
                 "cen_out", kind=Kind.INVARIANT, payload={"sexpr": invariant}, src=Node.CEN,
                 dst=Node.DMN, ts=ts, epoch=epoch, declared=GuardTag.INVARIANT,
             )
             await self._pub(
-                "cen_out", kind=Kind.CMD, payload={"sexpr": f"(emit slot-{tick % 128})"},
-                src=Node.CEN, dst=Node.EFFECTOR, ts=ts, epoch=epoch,
+                "cen_out", kind=Kind.CMD, payload={"sexpr": cmd}, src=Node.CEN,
+                dst=Node.EFFECTOR, ts=ts, epoch=epoch,
             )
+            # THE TIMER INTAKE (#20). A deferred Cmd is DATA -- "(after-ticks N)" /
+            # "(defer-to-tick T)" -- and the relay is what turns it into a TIMER
+            # event that fires at its own tick (pump() fires what is due before it
+            # drains). A Cmd that is not a deferral schedules nothing: the relay's
+            # schedule_cmd returns None, and the shipped "(emit slot-N)" shape takes
+            # exactly that path.
+            if self.thalamus is not None:
+                self.thalamus.schedule_cmd(cmd, emitted_tick=tick)
             rendered = await self._pub(
                 "render", kind=Kind.RENDER_TEXT, payload={"text": invariant}, src=Node.CEN,
                 dst=Node.RENDER, ts=ts, epoch=epoch,
@@ -1069,6 +1260,14 @@ class World:
                 gate=decision.to_payload(), session=self.session_epoch,
             )
             self._tick_counts = {}
+            # THE ALARM INTAKE (#20). The telemetry log's own `ticks` table is the
+            # subscription: the row this tick just wrote is read back and any
+            # threshold it crossed becomes an ALARM event in the relay's queue (it
+            # drains on a later tick, so the alarm is raised by the past and acted on
+            # by the future -- never inside the tick that produced it). With no
+            # relay, or no log, nothing is read: the default world has neither.
+            if self.thalamus is not None:
+                self.thalamus.poll_telemetry(self.telemetry, tick=tick)
 
         self._h_history.append(readout.h.detach().to(torch.float64))
         if self.config.head_fit_interval and (tick + 1) % self.config.head_fit_interval == 0:
@@ -1111,6 +1310,7 @@ class World:
             inferences=int(record_extra["inferences"]),
             invariant=invariant,
             emission=hashlib.blake2b(candidate.text.encode("utf-8"), digest_size=8).hexdigest(),
+            image=(image.id if image is not None else None),
         )
         self.day.append(
             {
@@ -1132,6 +1332,15 @@ class World:
                 "diversity": (retrieval.diversity if retrieval is not None else 0.0),
                 "reconsolidated": [r.slot_id for r in blends if r.accepted],
                 "blends_rejected": [r.slot_id for r in blends if not r.accepted],
+                # THE DAYTIME IMAGE EDGE (#19): the reference that rode this
+                # tick's stimulus (id + corpus-relative path + digest), whether the
+                # gate admitted it, and the reference the DMN was actually
+                # conditioned on (the LATCH -- the last admitted one).
+                "image": image.as_dict() if image is not None else None,
+                "image_admitted": bool(image is not None and admitted),
+                "dmn_image": (
+                    self._admitted_image.id if self._admitted_image is not None else None
+                ),
             }
         )
         self._divergence_log.extend(divergences)
@@ -1166,7 +1375,20 @@ class World:
         # id is a string; widening the bus's payload model is not this unit's file
         # set, so the ids ride ``self.day`` (the DMN's own record) where the drain
         # gate and the feed's stats already read them.
-        base = self.seeded_dmn.emit(tick, retrieved=(), epoch=epoch, context=material)
+        #
+        # THE IMAGE EDGE (#19). The reference handed over is the LAST ONE THE GATE
+        # ADMITTED, and it is offered only to a seam that DECLARES ``accepts_image``
+        # -- every shipped seam does: ``SeededDmn`` records the ID on the seed (the
+        # template's prose is the translator's vocabulary, so the picture never
+        # enters it), ``LiveSeededDmn`` hands it to the seat, which renders the
+        # bytes into its prompt or refuses without a configured root, and
+        # ``FixtureDmn`` records the reference itself. A seam that declared nothing
+        # would never be offered one. An image the gate held back is never handed
+        # over, because ``_admitted_image`` is written only in the admitted branch.
+        emit_kwargs: dict[str, Any] = {"retrieved": (), "epoch": epoch, "context": material}
+        if self._admitted_image is not None and getattr(self.seeded_dmn, "accepts_image", False):
+            emit_kwargs["image"] = self._admitted_image
+        base = self.seeded_dmn.emit(tick, **emit_kwargs)
         payload = base.payload
         seed_line = ""
         if self.depth < self.config.recursion_bound:
@@ -1252,6 +1474,12 @@ class World:
         #: session apart, across a process restart too.
         self.session_epoch = int(self.clock.epoch)
         self.day = []
+        # The image edge's counters and latch are per SESSION: the report describes
+        # this session's vision, and a new session's first emission is not
+        # conditioned on yesterday's picture.
+        self.images_admitted = 0
+        self.images_refused = 0
+        self._admitted_image = None
         # The states are reset HERE, at exactly the boundary that resets the loads
         # (``self.day``), because ``online_head_fit`` pairs them: it stacks
         # ``_h_history`` against ``_load_history()``, and that is the CURRENT
@@ -1316,6 +1544,8 @@ class World:
             invariant=self.invariant,
             retrieval_diversity=diversity,
             reconsolidations=reconsolidations,
+            images_admitted=int(self.images_admitted),
+            images_refused=int(self.images_refused),
         )
 
     def online_head_fit(self) -> dict[str, float]:
@@ -1384,9 +1614,29 @@ class World:
         return [list(record["load"]) for record in self.day]
 
     def sleep(self, *, keep_tables: int = 16) -> Any:
-        """Run the maintenance pass (the mask is enforced by the bus, inside it)."""
+        """Run the maintenance pass (the mask is enforced by the bus, inside it).
+
+        THE EARLY-WAKE CONSULTATION (#20). With a relay attached, the boundary asks
+        it whether a VITAL event is pending and whether that event may end the quiet
+        (``vital_pending`` -> ``wake_decision``). The flag decides: with
+        ``AION_THALAMUS_VITAL`` OFF -- the default -- the decision is "not honored,
+        the mask holds", the event stays queued at top salience, and this method
+        changes nothing. With it ON the world records ``woke_early`` and the reason;
+        the CYCLE STILL RUNS, because the wake shortens the QUIET and never the
+        maintenance (``maintenance_required`` is always true). The world has no
+        masked tick window of its own -- the cycle's mask is internal -- so what the
+        world owns here is the consultation and its record; the masked SPAN is the
+        relay's own ``sleep_window``.
+        """
 
         from ..sleep.cycle import SleepContext, SleepCycle
+
+        self.woke_early = False
+        self.wake_reason = ""
+        if self.thalamus is not None:
+            decision = self.thalamus.wake_decision()
+            self.woke_early = bool(decision.honored)
+            self.wake_reason = decision.reason
 
         context = SleepContext(
             guard=self.guard,
