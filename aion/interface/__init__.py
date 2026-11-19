@@ -17,7 +17,16 @@ convention this package promises:
 """
 
 from .renderer import FORMAL_KINDS, Renderer, RendererError, assert_no_return_channel
-from .sensory import STIMULUS_DIM, SensoryEncoder, SensoryError, Stimulus, encode, text_of
+from .sensory import (
+    STIMULUS_DIM,
+    ImageRef,
+    SensoryEncoder,
+    SensoryError,
+    Stimulus,
+    encode,
+    load_corpus,
+    text_of,
+)
 from .thalamus import Thalamus, combine
 from .workspace import ObjType, Workspace, WorkspaceError, WsObject
 
@@ -25,6 +34,7 @@ __all__ = [
     "Thalamus",
     "combine",
     "FORMAL_KINDS",
+    "ImageRef",
     "ObjType",
     "Renderer",
     "RendererError",
@@ -37,5 +47,6 @@ __all__ = [
     "WsObject",
     "assert_no_return_channel",
     "encode",
+    "load_corpus",
     "text_of",
 ]
