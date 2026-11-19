@@ -37,6 +37,7 @@ import socket
 import subprocess
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -75,8 +76,34 @@ PINS: dict[str, dict[str, Any]] = {
     },
 }
 
+#: THE SLEEPING TWIN (run 3's dream arm, ``dmn/dream.py``). Deliberately NOT in
+#: :data:`PINS`: ``PINS`` is the WAKING roster -- ``describe_seats`` prints it and
+#: ``bring_up`` requires every entry present -- and the twin's weights are a
+#: pre-run download (the plan's 4.68 GiB). A fourth pin there would make every run
+#: refuse until that download lands, including the runs that never dream.
+#:
+#: It shares the waking DMN's port on purpose: the swap is a SWAP (one seat out, the
+#: twin in), not a fourth resident seat -- dmn+cen already measure ~13.2 GiB of the
+#: card's 15.9, so a second 5 GB checkpoint beside them is an OOM, not a run.
+DREAM: dict[str, Any] = {
+    "weights": ("dmn/Qwen3-VL-8B-Thinking-Q4_K_M.gguf",
+                "dmn/mmproj-Thinking-F16.gguf"),
+    "port": 8082,
+    "model": "Qwen3-VL-8B-Thinking-Q4_K_M",
+    "temp": 0.9,
+}
+
+#: What the helpers below resolve a seat name against: the waking roster PLUS the
+#: twin. ``describe_seats``/``bring_up`` keep reading ``PINS``, so nothing that
+#: checks the waking roster learns about a seat it does not serve.
+_PINS: dict[str, dict[str, Any]] = {**PINS, "dream": DREAM}
+
 #: The per-seat extra flags. Everything else is the shared serve line.
 _EXTRA_ARGS: dict[str, tuple[str, ...]] = {
+    # The twin dreams at the dream's own temperature (``DreamConfig.temperature``);
+    # thinking ON is a REQUEST field (``chat_template_kwargs``), not a serve flag, so
+    # the serve line stays the shared one.
+    "dream": ("--temp", "0.9"),
     # The renderer does no reasoning; it is asked for prose at a low temp.
     "renderer": ("--temp", "0.5"),
     # The DMN is the hot sampler: the plan's T~1.0, pinned by the seat config.
@@ -173,7 +200,7 @@ def resolve_llama_bin() -> Path | None:
 
 
 def weights_paths(seat: str) -> tuple[Path, ...]:
-    return tuple(MODELS / name for name in PINS[seat]["weights"])
+    return tuple(MODELS / name for name in _PINS[seat]["weights"])
 
 
 def weights_present(seat: str) -> bool:
@@ -182,8 +209,8 @@ def weights_present(seat: str) -> bool:
 
 def endpoint_of(seat: str) -> str:
     env = {"renderer": "AION_RENDER_ENDPOINT", "dmn": "AION_DMN_ENDPOINT",
-           "cen": "AION_CEN_ENDPOINT"}[seat]
-    return (os.environ.get(env) or f"http://127.0.0.1:{PINS[seat]['port']}").rstrip("/")
+           "cen": "AION_CEN_ENDPOINT", "dream": "AION_DREAM_ENDPOINT"}[seat]
+    return (os.environ.get(env) or f"http://127.0.0.1:{_PINS[seat]['port']}").rstrip("/")
 
 
 def health(base: str, timeout: float = 2.0) -> bool:
@@ -205,11 +232,14 @@ def serve_argv(seat: str, port: int | None = None) -> list[str]:
                         "real/llamacpp/build-llamacpp.sh)")
     paths = weights_paths(seat)
     argv = [str(binary / "llama-server"), "-m", str(paths[0])]
-    if seat == "dmn":
+    if seat in ("dmn", "dream"):
+        # Both vision seats need their projector: the twin replays the day's IMAGES
+        # (``DreamMaterial.image``), so a twin served without ``-mm`` would be a
+        # text-only dream wearing the multimodal model's name.
         argv += ["-mm", str(paths[1])]
     argv += ["-ngl", "99", "-c", str(CTX), "-fa", "on",
              "-ctk", "q8_0", "-ctv", "q8_0",
-             "--host", "127.0.0.1", "--port", str(port or PINS[seat]["port"]),
+             "--host", "127.0.0.1", "--port", str(port or _PINS[seat]["port"]),
              "--jinja", "-np", "1"]
     argv += list(_EXTRA_ARGS[seat])
     return argv
@@ -227,15 +257,22 @@ class Server:
     reused: bool = False
     vram_loaded_mb: int = -1
     started_s: float = 0.0
+    #: Where this serve should answer. ``None`` -- the waking seats -- means
+    #: ``endpoint_of(seat)``; the sleep swap names its own endpoint so the seat it
+    #: serves and the seat the dreamer CALLS are the same URL by construction.
+    endpoint: str | None = None
 
     @property
     def base(self) -> str:
         return f"http://127.0.0.1:{self.port}"
 
+    def _where(self) -> str:
+        return (self.endpoint or endpoint_of(self.seat)).rstrip("/")
+
     def start(self, *, wait_s: float = 300.0) -> "Server":
         """Serve the seat, unless one already answers on its port."""
 
-        if health(endpoint_of(self.seat)):
+        if health(self._where()):
             self.reused = True
             return self
         if not weights_present(self.seat):
@@ -290,6 +327,87 @@ class Server:
 
     def __exit__(self, *exc: object) -> None:
         self.stop()
+
+
+# --------------------------------------------------------------------------- #
+# The sleep swap
+# --------------------------------------------------------------------------- #
+
+
+def dream_port(endpoint: str) -> int:
+    """The port a twin endpoint names, refusing one this box cannot serve.
+
+    Split out of :class:`SeatSwap` so the SCOPE's preflight can apply the same rule
+    before a run starts, rather than discovering it at the first sleep boundary.
+    """
+
+    parts = urllib.parse.urlsplit(endpoint.rstrip("/"))
+    if parts.hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise SeatError(
+            f"the dream arm's endpoint {endpoint} is not this box, so the sleep swap "
+            f"cannot serve the twin there: name a local serve "
+            f"(http://127.0.0.1:<port>), or run the twin yourself and point "
+            f"AION_MC_DREAM at it")
+    try:
+        return int(parts.port or 80)
+    except ValueError as exc:
+        raise SeatError(f"the dream arm's endpoint {endpoint} has no usable port: "
+                        f"{exc}") from exc
+
+
+class SeatSwap:
+    """The sleep boundary's swap: the waking seat OUT, the dreaming twin IN, and back.
+
+    WHY IT IS A BRACKET, NOT A PHASE. The harness's seat model is "the seats are
+    brought up once and stopped once"; the swap adds no state to it, it brackets ONE
+    ``World.sleep()``. So a dream happens with the twin resident and the waking DMN
+    gone, and every other line of the run is what it was.
+
+    WHY THE WAKING SEAT GOES. MEASURED: dmn+cen are ~13.2 GiB of this card's 15.9,
+    and the twin is another ~5 GB checkpoint. Serving it beside them is an OOM in the
+    middle of a measurement, which is the expensive kind of flake.
+
+    FAIL-CLOSED, twice:
+      * a waking seat that was REUSED (somebody else's serve) cannot be taken off the
+        port, so the swap refuses instead of dreaming beside a model it cannot stop;
+      * a twin endpoint that is not a local URL cannot be served by this box, so the
+        swap refuses rather than dreaming at a seat it did not bring up.
+    """
+
+    def __init__(self, waking: Server | None, *, endpoint: str, log_path: Path) -> None:
+        self.waking = waking
+        self.endpoint = endpoint.rstrip("/")
+        self.log_path = Path(log_path)
+        self.twin: Server | None = None
+        self.swaps = 0
+
+    def __enter__(self) -> Server:
+        port = dream_port(self.endpoint)
+        if self.waking is not None:
+            if self.waking.reused:
+                raise SeatError(
+                    f"the waking DMN was REUSED from {self.waking._where()} -- a "
+                    f"serve this run did not start -- so the sleep swap cannot stop "
+                    f"it to make room for the twin; start the run's own DMN serve "
+                    f"(unset AION_DMN_ENDPOINT) and re-run")
+            self.waking.stop()
+        self.twin = Server("dream", port, self.log_path, endpoint=self.endpoint)
+        self.twin.start()
+        self.swaps += 1
+        return self.twin
+
+    def __exit__(self, *exc: object) -> None:
+        if self.twin is not None:
+            self.twin.stop()
+            self.twin = None
+        if self.waking is not None:
+            self.waking.start()
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"endpoint": self.endpoint, "swaps": self.swaps,
+                "waking_reused": bool(self.waking.reused) if self.waking else None,
+                "weights_present": weights_present("dream"),
+                "weights": [str(path) for path in weights_paths("dream")]}
 
 
 # --------------------------------------------------------------------------- #

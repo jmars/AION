@@ -2,7 +2,16 @@
 # aion/scripts/check-real-metacircular.sh — THE REAL-TIER METACIRCULAR GATE (OPT-IN)
 #
 # This gate is never part of aion/check.sh (the lane gate stays CPU-only, fast and
-# offline). It proves one of two things, depending on the mode:
+# offline). It proves one thing ALWAYS, and then one of two more depending on the
+# mode:
+#
+#   (always, first)   THE SCOPE CHECK — run 3's three arms (AION_MC_EMBEDDER,
+#                     AION_MC_DREAM, AION_MC_IMAGES) are FAIL-CLOSED: a flag set
+#                     with the thing it names absent is a loud typed error naming
+#                     it, in the arms' order, never a silent fallback. It needs no
+#                     weights, no seat and no GPU, so it runs BEFORE the weights
+#                     test below — which is the only way this gate proves anything
+#                     on a box that has not fetched the models.
 #
 #   AION_MC_QUICK=1   THE SMOKE REDUCTION. Brings the DMN (:8082) and CEN (:8083)
 #                     up under the GPU lock and runs ONE live reduction end to
@@ -50,6 +59,17 @@ OUT=${AION_MC_OUT:-$MC}
 ulimit -n 16384 2>/dev/null || true
 export PYTHONPATH="$LANE${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONDONTWRITEBYTECODE=1
+
+# THE SCOPE CHECK RUNS FIRST AND NEEDS NOTHING (see the header). Offline: the
+# "down" endpoints it arms are closed loopback ports.
+echo "real-metacircular gate — MODE scope (offline: the three run-3 arms fail closed; no seat, no weight, no model)"
+python3 "$MC/harness.py" --check
+rc=$?
+if [ "$rc" -ne 0 ]; then
+  echo "check-real-metacircular.sh: FAIL (exit $rc) — an armed scope arm did not name what it is missing" >&2
+  exit "$rc"
+fi
+echo
 
 weights_for() {
   case $1 in

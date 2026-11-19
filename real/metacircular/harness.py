@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import inspect
 import json
 import os
 import statistics
@@ -52,7 +53,7 @@ import time
 import traceback
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Mapping, Sequence
 
 HERE = Path(__file__).resolve().parent
 LANE = HERE.parents[1]                      # .../aion
@@ -66,11 +67,22 @@ os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 from aion.bus.envelope import Node  # noqa: E402
 from aion.cen.translate import DistillCen, Translation  # noqa: E402
+from aion.dmn.dream import DREAM_MODEL, DreamConfig, make_dreamer  # noqa: E402
 from aion.dmn.generator import DmnConfig, VllmDmn  # noqa: E402
 from aion.guard.routing_guard import RESTRICTED_TAGS  # noqa: E402
 from aion.guard.tags import classify  # noqa: E402
 from aion.interface.renderer import LiveRenderer  # noqa: E402
-from aion.judge.calibration import build as build_judge, load_corpus, split  # noqa: E402
+from aion.judge.calibration import (  # noqa: E402
+    ECE_BOUND,
+    TemperatureCalibrator,
+    VennAbersCalibrator,
+    build as build_judge,
+    load_corpus,
+    measure_calibrator,
+    split,
+)
+from aion.judge.embedder import LlamaEmbedder  # noqa: E402
+from aion.judge.head import Judge  # noqa: E402
 from aion.regulator.gate import compose  # noqa: E402
 from aion.sim.world import (  # noqa: E402
     DISTINCT_FLOOR,
@@ -165,6 +177,490 @@ STOP_DISTINCT_FLOOR = DISTINCT_FLOOR   # (c) below the novelty floor ...
 STOP_DISTINCT_SUSTAIN = 100            #     ... for 100 consecutive ticks
 STOP_TAU_FLOOR_MS = 10.0          # (d) tau < 10 ms ...
 STOP_TAU_SUSTAIN = 1000           #     ... sustained for 1k ticks
+
+
+# --------------------------------------------------------------------------- #
+# RUN 3's SCOPE ARMS (ledger #1058): three flags, each carrying what it needs
+# --------------------------------------------------------------------------- #
+
+#: ONE flag per arm, and the VALUE is the thing that must exist -- an endpoint, a
+#: corpus root -- so a set flag is never a bare boolean whose subject lives
+#: somewhere else. ``AION_MC_*`` is this harness's own namespace (``AION_MC_WORK``,
+#: ``AION_MC_OUT`` in the gate); the seats keep their ``AION_<SEAT>_ENDPOINT`` names.
+SCOPE_EMBEDDER = "AION_MC_EMBEDDER"
+SCOPE_DREAM = "AION_MC_DREAM"
+SCOPE_IMAGES = "AION_MC_IMAGES"
+SCOPE_IMAGE_PERIOD = "AION_MC_IMAGE_PERIOD"
+
+#: One reference every this many ticks when the images arm is on. Four is the CPU
+#: tier's own cadence for the same corpus (``tests/world/gate.py``): a 200-tick day
+#: then sees 50 admitted-or-refused pictures, which is enough for the gate's
+#: admission statistics to mean something and few enough to keep a prompt short.
+IMAGE_PERIOD_DEFAULT = 4
+
+
+class ScopeError(RuntimeError):
+    """An arm of run 3's scope was asked for and the thing it names is not there.
+
+    Raised BEFORE any seat, weight or model is touched, so the failure is a
+    sentence about configuration instead of a timeout in the middle of a session.
+    """
+
+
+@dataclass
+class Scope:
+    """Which of run 3's three arms are armed, and where each one's subject lives.
+
+    ALL THREE DEFAULT OFF, and an unarmed scope is not a mode: it is the run-1/2
+    form, so ``world_kwargs()`` is EMPTY and ``World`` is constructed exactly as it
+    was. That is the defaults-are-unchanged invariant in a form the offline check
+    can assert rather than describe.
+
+    FAIL-CLOSED is the standing law here: an armed arm whose subject is absent is a
+    typed :class:`ScopeError` naming it, never a fallback to the hash fixture, to the
+    waking DMN, or to a text-only prompt. The embedder's own typed errors
+    (``EmbedderUnavailable``/``EmbedderContractError``) are the pattern; this class
+    is the same rule one level up, where the missing thing is configuration.
+    """
+
+    embedder: str | None = None
+    dream: str | None = None
+    images: str | None = None
+    image_period: int = 0
+    #: The twin and its config, built ONCE per run and reused across sessions. The
+    #: identity matters: ``world_kwargs`` hands these objects to every session's
+    #: ``World``, and a fresh copy per call is how the armed config and the world's
+    #: config would drift apart without a line of code saying so.
+    _dream_config: Any = None
+    _dreamer: Any = None
+
+    # -- what was asked for ------------------------------------------------ #
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> "Scope":
+        env = os.environ if env is None else env
+
+        def flag(name: str) -> str | None:
+            return (env.get(name) or "").strip() or None
+
+        embedder, dream, images = (flag(SCOPE_EMBEDDER), flag(SCOPE_DREAM),
+                                   flag(SCOPE_IMAGES))
+        raw_period = flag(SCOPE_IMAGE_PERIOD)
+        if raw_period is None:
+            period = IMAGE_PERIOD_DEFAULT if images else 0
+        else:
+            try:
+                period = int(raw_period)
+            except ValueError as exc:
+                raise ScopeError(
+                    f"{SCOPE_IMAGE_PERIOD}={raw_period!r} is not an integer") from exc
+            if period <= 0:
+                raise ScopeError(
+                    f"{SCOPE_IMAGE_PERIOD}={raw_period}: an image period is a "
+                    f"positive tick count (0 would mean the corpus never rides a "
+                    f"stimulus); unset it for the default {IMAGE_PERIOD_DEFAULT}")
+            if not images:
+                raise ScopeError(
+                    f"{SCOPE_IMAGE_PERIOD}={raw_period} is set but {SCOPE_IMAGES} is "
+                    f"not: a period with no corpus names nothing to admit")
+        return cls(embedder=embedder, dream=dream, images=images, image_period=period)
+
+    @property
+    def active(self) -> bool:
+        return bool(self.embedder or self.dream or self.images)
+
+    def describe(self) -> str:
+        arms = []
+        if self.embedder:
+            arms.append(f"embedder={self.embedder}")
+        if self.dream:
+            arms.append(f"dream={self.dream}")
+        if self.images:
+            arms.append(f"images={self.images} (period {self.image_period})")
+        return ", ".join(arms) if arms else "no arm (runs 1 and 2's form)"
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"embedder": self.embedder, "dream": self.dream,
+                "images": self.images, "image_period": self.image_period}
+
+    # -- the fail-closed preflight ----------------------------------------- #
+    def preflight(self) -> None:
+        """Prove every armed arm's subject exists, IN ORDER, or name what is missing.
+
+        The order is the arms' own dependency order: the embedder is what the Judge
+        is built on (it runs before any session), the dream is the sleep boundary,
+        the images ride the day. The FIRST armed-and-missing arm is the one raised,
+        so a run with two broken arms learns about the earlier one first and the
+        message is never a list of maybes.
+        """
+
+        if self.embedder:
+            self._check_embedder()
+        if self.dream:
+            self._check_dream()
+        if self.images:
+            self._check_images()
+
+    def _check_embedder(self) -> None:
+        if seats.health(self.embedder):        # type: ignore[arg-type]
+            return
+        raise ScopeError(
+            f"{SCOPE_EMBEDDER}={self.embedder}: nothing answers there, and the "
+            f"embedder arm is FAIL-CLOSED -- the Judge would otherwise be fit on the "
+            f"hash stub while the run claimed real features. Serve the embeddings "
+            f"endpoint (llama-server with --pooling last, real/llamacpp/"
+            f"seat-configs.md), or unset {SCOPE_EMBEDDER} to run the hash tier")
+
+    def _check_dream(self) -> None:
+        if seats.health(self.dream):           # type: ignore[arg-type]
+            return
+        if not seats.weights_present("dream"):
+            missing = ", ".join(str(path) for path in seats.weights_paths("dream")
+                                if not (path.is_file() and path.stat().st_size > 0))
+            raise ScopeError(
+                f"{SCOPE_DREAM}={self.dream}: nothing answers there AND the twin's "
+                f"weights are absent ({missing} under {seats.MODELS}). The dream arm "
+                f"is FAIL-CLOSED -- sleep would otherwise replay the day through the "
+                f"FIXTURE dreamer while the run claimed the thinking twin. Fetch the "
+                f"weights (the pre-run step), or unset {SCOPE_DREAM}")
+        # The weights are on disk and nothing answers: the sleep swap will serve
+        # them. A port outside this box cannot be served HERE, so say so now rather
+        # than at the first sleep boundary.
+        try:
+            seats.dream_port(self.dream)       # type: ignore[arg-type]
+        except seats.SeatError as exc:
+            raise ScopeError(f"{SCOPE_DREAM}={self.dream}: {exc}") from exc
+
+    def _check_images(self) -> None:
+        from aion.interface.sensory import load_corpus as load_images
+
+        root = Path(self.images)               # type: ignore[arg-type]
+        if not root.is_dir():
+            raise ScopeError(
+                f"{SCOPE_IMAGES}={self.images}: no such directory, and the images arm "
+                f"is FAIL-CLOSED -- the day would otherwise run text-only while the "
+                f"run claimed the multimodal day. Point it at a corpus root "
+                f"(fixtures/vision), or unset {SCOPE_IMAGES}")
+        try:
+            refs = load_images(root)
+        except Exception as exc:               # noqa: BLE001 - any load failure is the same finding
+            raise ScopeError(
+                f"{SCOPE_IMAGES}={self.images}: the corpus does not load -- {exc}") from exc
+        if not refs:
+            raise ScopeError(f"{SCOPE_IMAGES}={self.images}: the corpus lists no images")
+
+    # -- what the world gets ----------------------------------------------- #
+    def dream_config(self) -> DreamConfig | None:
+        """The twin's configuration -- ONE instance per scope, or None when unarmed."""
+
+        if not self.dream:
+            return None
+        if self._dream_config is None:
+            self._dream_config = DreamConfig(
+                model=DREAM_MODEL,
+                enable_thinking=True,      # the twin's defining property (the plan's sleep-flip)
+                use_live=True,
+                endpoint=self.dream,
+                image_root=self.images,
+                seed=0,
+            )
+        return self._dream_config
+
+    def dreamer(self) -> Any:
+        """The live twin (``LiveDreamDmn``), or None when the arm is off."""
+
+        if not self.dream:
+            return None
+        if self._dreamer is None:
+            self._dreamer = make_dreamer(self.dream_config())
+        return self._dreamer
+
+    def world_kwargs(self) -> dict[str, Any]:
+        """The extra ``World`` keyword arguments -- EMPTY when no arm is armed.
+
+        An empty dict is the defaults-are-unchanged claim: ``World`` is then
+        constructed with the same arguments runs 1 and 2 used.
+        """
+
+        out: dict[str, Any] = {}
+        if self.images:
+            out["image_corpus"] = self.images
+        if self.dream:
+            out["dream"] = self.dream_config()
+            out["dreamer"] = self.dreamer()
+        return out
+
+
+def build_real_judge(url: str, *, steps: int = 120) -> tuple[Any, Any, Any, dict[str, Any]]:
+    """The Judge FIT on the DMN's own features -- the dim contract, never a projection.
+
+    ``build_judge()`` hardcodes ``HashEmbedder``, so the real-features procedure is
+    the SAME procedure composed from the same imported pieces: ``load_corpus`` ->
+    ``split`` -> ``train_judge`` -> both calibrators fitted on ``cal`` -> the one
+    ``build()``'s own rule names attached. The precedent is
+    ``real/llamacpp/embed_bench.py``, which mirrors it for the same reason and prints
+    the two columns side by side.
+
+    THE DIM CONTRACT. ``LlamaEmbedder.dim`` (4096, MEASURED) IS the Judge's
+    ``feature_dim``, and the embedder is the Judge's own, so ``score_payload`` scores
+    in the space the head was fit in. Nothing is projected: a
+    ``Judge(32, embedder=LlamaEmbedder())`` raises at construction, which is exactly
+    the check that keeps a projected feature space from being measured by accident.
+    """
+
+    embedder = LlamaEmbedder(url)
+    corpus = load_corpus(embedder=embedder)
+    parts = split(len(corpus), seed=0)
+    judge = Judge(embedder.dim, seed=20_261_117, embedder=embedder)
+    training = train_judge.train_judge(judge, corpus, parts, steps=steps, lr=0.05)
+
+    cal_probs = judge.raw_probs(corpus.features[parts.cal])
+    cal_labels = corpus.labels[parts.cal].numpy()
+    venn_abers = VennAbersCalibrator().fit(cal_probs, cal_labels)
+    temperature = TemperatureCalibrator().fit(cal_probs, cal_labels)
+    test_features = corpus.features[parts.test]
+    test_labels = corpus.labels[parts.test]
+    va = measure_calibrator(venn_abers, judge, test_features, test_labels)
+    temp = measure_calibrator(temperature, judge, test_features, test_labels)
+    # ``build()``'s own rule, so the number this run prints and the calibrator the
+    # Judge actually uses cannot diverge.
+    judge.attach_calibrator(venn_abers if (va.ece_mean <= ECE_BOUND
+                                           or va.ece_mean <= temp.ece_mean)
+                            else temperature)
+    ece = train_judge.measure_ece(judge, corpus, parts)["mean"]
+    return judge, corpus, parts, {
+        "feature_dim": embedder.dim, "endpoint": embedder.url, "rows": len(corpus),
+        "va_ece": float(va.ece_mean), "temperature_ece": float(temp.ece_mean),
+        "ece": float(ece), "steps": int(steps),
+        "final_loss": (training.get("losses") or [float("nan")])[-1],
+    }
+
+
+def _closed_port() -> int:
+    """A loopback port nothing is listening on (bind, read the number, close)."""
+
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def scope_check() -> int:
+    """THE OFFLINE FAIL-CLOSED CHECK: every arm, armed and missing, names what is missing.
+
+    No seat, no weight, no model, no egress: the "down" endpoints are closed LOOPBACK
+    ports, which is the honest stand-in for a serve nobody started (a refused connect
+    is instant and is what an absent seat looks like to ``health``). What this proves
+    is the law the brief states: a flag set with its subject absent is a loud typed
+    error, in the arms' order, never a silent fallback -- and with no flag, nothing
+    at all is wired.
+    """
+
+    import tempfile
+
+    failures: list[str] = []
+
+    def ok(claim: str) -> None:
+        print(f"  [ok] {claim}")
+
+    def bad(claim: str) -> None:
+        print(f"  [FAIL] {claim}")
+        failures.append(claim)
+
+    def raised(scope: Scope, *, names: Sequence[str], claim: str) -> None:
+        try:
+            scope.preflight()
+        except ScopeError as exc:
+            text = str(exc)
+            missing = [name for name in names if name not in text]
+            if missing:
+                bad(f"{claim}: the error does not name {missing}: {text}")
+            else:
+                measured(f"{claim}: ScopeError -> {text}")
+                ok(claim)
+            return
+        bad(f"{claim}: preflight returned instead of raising")
+
+    head("run-3 scope: the offline fail-closed check (no seat, no weight, no model)")
+
+    # (0) NO FLAG IS RUNS 1 AND 2's FORM. The empty kwargs dict is the claim: World
+    # is constructed with exactly the arguments it was constructed with before.
+    quiet = Scope.from_env({})
+    if quiet.active or quiet.world_kwargs() or quiet.image_period != 0:
+        bad(f"no flag must wire NOTHING, got active={quiet.active} "
+            f"kwargs={quiet.world_kwargs()} period={quiet.image_period}")
+    elif quiet.dream_config() is not None or quiet.dreamer() is not None:
+        bad("no flag must build no dreamer")
+    else:
+        ok("no flag -> an EMPTY world_kwargs() (runs 1 and 2's construction, exactly)")
+    from aion.sim.world import SimConfig
+
+    if quiet.image_period == SimConfig().image_period == 0:
+        ok("no flag -> image_period 0, the SimConfig default (no reference ever rides)")
+    else:
+        bad("the default image_period is not SimConfig's 0")
+
+    # (1) THE EMBEDDER ARM: flag set, endpoint down -> the endpoint is named.
+    port = _closed_port()
+    embedder_url = f"http://127.0.0.1:{port}"
+    raised(Scope.from_env({SCOPE_EMBEDDER: embedder_url}),
+           names=[SCOPE_EMBEDDER, embedder_url],
+           claim="AION_MC_EMBEDDER set, endpoint down -> a typed error naming it")
+
+    # (2) THE DREAM ARM: flag set, endpoint down AND the twin's weights absent ->
+    # both are named (the twin is never exercised here; the fail-closed check is).
+    dream_scope = Scope.from_env({SCOPE_DREAM: f"http://127.0.0.1:{_closed_port()}"})
+    if seats.weights_present("dream"):
+        measured("the twin's weights are PRESENT on this box: the dream-arm check "
+                 "cannot prove the weights half offline, only the endpoint half")
+        raised(dream_scope, names=[SCOPE_DREAM],
+               claim="AION_MC_DREAM set, endpoint down -> a typed error naming it")
+    else:
+        raised(dream_scope,
+               names=[SCOPE_DREAM, str(seats.weights_paths("dream")[0])],
+               claim="AION_MC_DREAM set, endpoint down + weights absent -> both named")
+
+    # (3) THE IMAGES ARM: flag set, root absent -> the root is named. Then a
+    # directory that exists but is not a corpus (no manifest) -> still named.
+    absent = Path("/tmp") / f"aion-scope-absent-{os.getpid()}"
+    raised(Scope.from_env({SCOPE_IMAGES: str(absent)}), names=[SCOPE_IMAGES, str(absent)],
+           claim="AION_MC_IMAGES set, root absent -> a typed error naming the root")
+    with tempfile.TemporaryDirectory(prefix="aion-scope-") as empty_dir:
+        raised(Scope.from_env({SCOPE_IMAGES: empty_dir}),
+               names=[SCOPE_IMAGES, empty_dir],
+               claim="AION_MC_IMAGES set, root without a manifest -> named, not ignored")
+
+    # (4) THE ORDER: with all three armed and all three missing, the EMBEDDER's
+    # error is the one raised (the Judge is built before any session runs).
+    all_three = Scope.from_env({SCOPE_EMBEDDER: f"http://127.0.0.1:{_closed_port()}",
+                                SCOPE_DREAM: f"http://127.0.0.1:{_closed_port()}",
+                                SCOPE_IMAGES: str(absent)})
+    raised(all_three, names=[SCOPE_EMBEDDER],
+           claim="all three armed and missing -> the embedder's error comes first")
+
+    # (5) A PERIOD WITH NO CORPUS, and a period that is not a tick count.
+    for env, why in (({SCOPE_IMAGE_PERIOD: "4"}, "a period with no corpus"),
+                     ({SCOPE_IMAGES: str(absent), SCOPE_IMAGE_PERIOD: "0"},
+                      "a period of 0"),
+                     ({SCOPE_IMAGES: str(absent), SCOPE_IMAGE_PERIOD: "four"},
+                      "a period that is not a number")):
+        try:
+            Scope.from_env(env)
+        except ScopeError as exc:
+            measured(f"{why}: ScopeError -> {exc}")
+            ok(why)
+        else:
+            bad(f"{why}: accepted")
+
+    # (6) THE SWAP'S OWN REFUSALS, offline: a twin endpoint that is not this box,
+    # and a waking seat this run did not start (it cannot be taken off the port).
+    swap = seats.SeatSwap(None, endpoint="http://example.invalid:8082",
+                          log_path=Path(os.devnull))
+    try:
+        swap.__enter__()
+    except seats.SeatError as exc:
+        measured(f"swap, remote twin endpoint: SeatError -> {exc}")
+        ok("the sleep swap refuses a twin endpoint it cannot serve")
+    else:
+        bad("the sleep swap accepted a remote twin endpoint")
+    reused = seats.Server("dmn", 8082, Path(os.devnull), reused=True,
+                          endpoint=f"http://127.0.0.1:{_closed_port()}")
+    try:
+        seats.SeatSwap(reused, endpoint="http://127.0.0.1:8085",
+                       log_path=Path(os.devnull)).__enter__()
+    except seats.SeatError as exc:
+        measured(f"swap, reused waking seat: SeatError -> {exc}")
+        ok("the sleep swap refuses to dream beside a seat it cannot stop")
+    else:
+        bad("the sleep swap accepted a reused waking seat")
+
+    # (7) THE WIRING, still no seat and no model: the kwargs an armed scope returns
+    # are the ones World RECEIVES, and the call sites in this file are the ones the
+    # suite names (inspect, not a promise).
+    corpus_root = LANE / "fixtures" / "vision"
+    with tempfile.TemporaryDirectory(prefix="aion-scope-world-") as state:
+        quiet_world = World(SimConfig(ticks=4, level=2), state_dir=state,
+                            **quiet.world_kwargs())
+        try:
+            if (quiet_world.image_corpus or quiet_world.image_root
+                    or quiet_world.dream is not None or quiet_world.dreamer is not None):
+                bad("a quiet scope must construct the PRE-EXISTING World")
+            else:
+                ok("quiet scope -> World with no corpus, no dream, no dreamer")
+        finally:
+            quiet_world.close()
+
+    images_scope = Scope(images=str(corpus_root), image_period=IMAGE_PERIOD_DEFAULT)
+    images_scope.preflight()
+    with tempfile.TemporaryDirectory(prefix="aion-scope-world-") as state:
+        images_world = World(SimConfig(ticks=4, level=2,
+                                       image_period=images_scope.image_period),
+                             state_dir=state, **images_scope.world_kwargs())
+        try:
+            if (images_world.image_root != str(corpus_root)
+                    or not images_world.image_corpus
+                    or images_world.config.image_period != IMAGE_PERIOD_DEFAULT):
+                bad(f"the images arm must reach World: root={images_world.image_root} "
+                    f"refs={len(images_world.image_corpus)} "
+                    f"period={images_world.config.image_period}")
+            else:
+                ok(f"images arm -> World carries {len(images_world.image_corpus)} "
+                   f"reference(s) from {corpus_root}, period {IMAGE_PERIOD_DEFAULT}")
+        finally:
+            images_world.close()
+
+    # The dream arm's WIRING only: the twin is built (no weights, no endpoint call),
+    # its thinking flag is the plan's sleep-flip, and the SAME object reaches World.
+    dream_only = Scope(dream=f"http://127.0.0.1:{_closed_port()}", images=str(corpus_root))
+    config, twin = dream_only.dream_config(), dream_only.dreamer()
+    if (config is None or not config.enable_thinking or not config.use_live
+            or config.endpoint != dream_only.dream or config.model != DREAM_MODEL
+            or config.image_root != str(corpus_root)):
+        bad(f"the dream arm's DreamConfig is wrong: {config}")
+    elif type(twin).__name__ != "LiveDreamDmn" or not twin.thinking:
+        bad(f"the dream arm's dreamer is not the live twin: {type(twin).__name__}")
+    else:
+        measured(f"dream arm -> {type(twin).__name__} model={twin.model} "
+                 f"thinking={twin.thinking} endpoint={config.endpoint} "
+                 f"image_root={config.image_root}")
+        ok("the dream arm builds the LIVE thinking twin (never the fixture)")
+    with tempfile.TemporaryDirectory(prefix="aion-scope-world-") as state:
+        dream_world = World(SimConfig(ticks=4, level=2), state_dir=state,
+                            **dream_only.world_kwargs())
+        try:
+            if dream_world.dream is not config or dream_world.dreamer is not twin:
+                bad("the dream arm's config/dreamer did not reach World")
+            else:
+                ok("dream arm -> World carries the DreamConfig and the same twin")
+        finally:
+            dream_world.close()
+
+    # The two call sites this suite cannot exercise without a seat: the session's
+    # World construction and its sleep bracket. Named as source, so a later edit that
+    # drops one is a RED here rather than a silent unwiring.
+    session_source = inspect.getsource(Run.session)
+    sleep_source = inspect.getsource(Run._sleep)
+    for needle, where, claim in (
+        ("**self.scope.world_kwargs()", session_source,
+         "Run.session builds World with the scope's kwargs"),
+        ("image_period=self.scope.image_period", session_source,
+         "Run.session passes the images arm's period into SimConfig"),
+        ("with self.swap as twin:", sleep_source,
+         "Run._sleep brackets world.sleep() with the twin swap"),
+    ):
+        if needle in where:
+            ok(claim)
+        else:
+            bad(f"{claim} -- {needle!r} is gone from the call site")
+
+    print()
+    if failures:
+        print(f"scope check: FAIL ({len(failures)} claim(s))")
+        return 1
+    print("scope check: PASS (every armed arm names its missing subject; no flag "
+          "wires nothing)")
+    return 0
+
 
 #: The pre-registered budget: 50 live CEN reductions and 200 ticks per level.
 CAP_REDUCTIONS = 50
@@ -581,6 +1077,12 @@ class Run:
     cen_samples: list[dict[str, Any]] = field(default_factory=list)
     stopped: dict[str, Any] | None = None
     stops: Stops = field(default_factory=Stops)
+    #: RUN 3's scope (ledger #1058). An empty ``Scope`` is runs 1 and 2: no arm, no
+    #: seat moved, no extra ``World`` argument.
+    scope: Scope = field(default_factory=Scope)
+    #: The sleep boundary's twin swap, armed in ``bring_up`` only when the dream arm
+    #: is. None -- the default -- is ``world.sleep()`` with no seat touched.
+    swap: seats.SeatSwap | None = None
 
     # -- plumbing ---------------------------------------------------------
     def dump(self, name: str, payload: dict[str, Any]) -> Path:
@@ -626,10 +1128,15 @@ class Run:
         full = True
         with TelemetryLog(state_dir / "telemetry.db") as telemetry:
             world = World(
-                SimConfig(ticks=ticks_cap, level=level, external=external),
+                SimConfig(ticks=ticks_cap, level=level, external=external,
+                          image_period=self.scope.image_period),
                 state_dir=state_dir, judge=self.judge, curriculum=self.curriculum,
                 backend=backend, seeded_dmn=generator, renderer=self.renderer,
                 telemetry=telemetry,
+                # RUN 3's scope (ledger #1058). EMPTY when no arm is armed, so this
+                # is runs 1 and 2's construction exactly: no corpus, no dream, no
+                # dreamer, and image_period at its SimConfig default.
+                **self.scope.world_kwargs(),
             )
             try:
                 if ingest:
@@ -653,7 +1160,7 @@ class Run:
                 probes: dict[str, Any] | None = None
                 if do_sleep and not stop:
                     h_after = world.h.clone()
-                    slept = world.sleep()
+                    slept = self._sleep(world, name)
                     sleep_info = {
                         "masked": bool(slept.masked),
                         "residue_after": int(slept.residue_after),
@@ -662,6 +1169,17 @@ class Run:
                         "promoted": len(slept.promoted),
                         "tables_kept": len(slept.tables_kept),
                         "tables_kept_alive": int(slept.tables_kept_alive),
+                        # The dream arm's own record: absent when the arm is off, so
+                        # a run-1/2 session's sleep line is unchanged.
+                        "swap": self.swap.as_dict() if self.swap is not None else None,
+                        "dream": (None if getattr(slept, "dream", None) is None else {
+                            "thinking": bool(getattr(slept.dream, "thinking", False)),
+                            "model": getattr(slept.dream, "model", None),
+                            "replayed": int(getattr(slept.dream, "replayed", 0)),
+                            "images": int(getattr(slept.dream, "images", 0)),
+                            "emitted": int(getattr(slept.dream, "emitted", 0)),
+                            "verified": int(getattr(slept.dream, "verified", 0)),
+                        }),
                     }
                     post_routes, post_g = probe_responses(world)
                     reset_delta = float(sum(
@@ -698,6 +1216,24 @@ class Run:
         if report.divergences:
             line(f"divergences: {'; '.join(report.divergences)}")
         return session
+
+    def _sleep(self, world: World, name: str) -> Any:
+        """One maintenance pass, with the dream's twin swapped in when the arm is armed.
+
+        THE BRACKET. With the dream arm on, the twin has to be RESIDENT for the whole
+        of ``world.sleep()`` and the waking DMN has to be gone to make room for it
+        (dmn+cen already measure ~13.2 GiB of this card's 15.9). ``SeatSwap`` is that
+        bracket: the waking seat out on entry, the twin in, and the waking seat back
+        on exit. With no arm -- the default -- this is ``world.sleep()`` exactly: one
+        call, no seat moved.
+        """
+
+        if self.swap is None:
+            return world.sleep()
+        with self.swap as twin:
+            measured(f"[{name}] sleep swap: waking DMN stopped, twin {twin._where()} "
+                     f"({'reused an answering endpoint' if twin.reused else 'spawned'})")
+            return world.sleep()
 
     def _record_stop(self, *, trip: StopTrip, world: World, level: int,
                      name: str, sink: dict[str, list[Any]]) -> dict[str, Any]:
@@ -800,13 +1336,33 @@ def bring_up(run: Run, servers: list[seats.Server]) -> dict[str, Any]:
         VllmDmn(DmnConfig(seed=0, use_vllm=True,
                           endpoint=seats.endpoint_of("dmn"),
                           model=seats.PINS["dmn"]["model"],
-                          temperature=1.0, timeout=180.0)),
+                          temperature=1.0, timeout=180.0,
+                          # THE IMAGES ARM. The reference on the wire is
+                          # corpus-relative, so the seat needs the root its bytes
+                          # resolve against; with no arm this is None, which is the
+                          # run-1/2 configuration exactly (and a seat handed an image
+                          # with no root REFUSES rather than going text-only).
+                          image_root=run.scope.images)),
         run.fuse)
     run.cen_client = DistillCen(
         endpoint=seats.endpoint_of("cen"), model=seats.PINS["cen"]["model"],
         temperature=seats.PINS["cen"]["temp"], max_tokens=2048,
         prompt_style="goal", timeout=300.0)
+    # THE DREAM ARM. The swap is armed here -- with the DMN's own Server, so the
+    # bracket knows exactly which process to take off the card -- and NOTHING is
+    # served until a sleep boundary enters it. The preflight has already proved the
+    # twin's subject exists (an answering endpoint, or its weights on disk); this
+    # line only records which of the two the run found.
+    if run.scope.dream:
+        waking = next((server for server in servers if server.seat == "dmn"), None)
+        run.swap = seats.SeatSwap(waking, endpoint=run.scope.dream,
+                                  log_path=run.work_dir / "serve-dream.log")
+        measured(f"dream arm ARMED: the twin {run.scope.dream} replaces the waking "
+                 f"DMN at every sleep boundary (weights "
+                 f"{'present' if seats.weights_present('dream') else 'ABSENT'}, "
+                 f"{run.swap.as_dict()['weights'][0]})")
     return {"seats": info, "vram_mib": vram,
+            "scope": run.scope.as_dict(),
             "servers": [{"seat": server.seat, "port": server.port,
                          "reused": server.reused, "argv": server.argv}
                         for server in servers]}
@@ -1874,12 +2430,20 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                     help="DIAGNOSTIC, not a protocol run: one level with the stop "
                          "conditions DISABLED, printing the |h| trajectory (it tells "
                          "a definitional band from a real instability)")
+    ap.add_argument("--check", action="store_true",
+                    help="OFFLINE fail-closed check of run 3's three scope arms "
+                         "(AION_MC_EMBEDDER / AION_MC_DREAM / AION_MC_IMAGES): no "
+                         "seat, no weight, no model. Flags set + subjects absent -> "
+                         "the loud typed errors, in the arms' order")
     return ap.parse_args(argv)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     out_dir = Path(args.out).resolve()
+
+    if args.check:
+        return scope_check()
 
     if args.report:
         path = out_dir / "results.json"
@@ -1910,6 +2474,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"aion real-tier metacircular run: {out_dir}")
     print(f"  protocol: {LANE / PROTOCOL}")
     print(f"  work dir: {work_dir}")
+    # RUN 3's SCOPE (ledger #1058), FAIL-CLOSED AND FIRST: every armed arm's subject
+    # is proved present before a weight, a seat or a model is touched, so a missing
+    # endpoint or corpus is a sentence now rather than a timeout mid-session.
+    try:
+        scope = Scope.from_env()
+        scope.preflight()
+    except ScopeError as exc:
+        print(f"  BLOCKED scope: {exc}", file=sys.stderr)
+        print("RUN: FAIL (scope)", file=sys.stderr)
+        return 2
+    print(f"  scope: {scope.describe()}")
     missing = [seat for seat in ("dmn", "cen", "renderer")
                if not seats.weights_present(seat)]
     if missing:
@@ -1918,17 +2493,28 @@ def main(argv: Sequence[str] | None = None) -> int:
               f"(see real/llamacpp/seat-configs.md for the URLs)")
         return 0
 
-    corpus = load_corpus()
-    parts = split(len(corpus), seed=0)
-    bundle = build_judge(seed=0, steps=120)
-    judge = bundle.judge
-    measured(f"judge (CPU, unchanged from the CPU tier): Venn-Abers ECE "
-             f"{bundle.va.ece_mean:.4f} on held-out {len(corpus)} rows")
+    scope_info: dict[str, Any] = {}
+    if scope.embedder:
+        # THE EMBEDDER ARM: the Judge FIT on the DMN's own 4096-d features (never a
+        # projection), so the calibration the run reports is about the feature
+        # function the live seat actually produces.
+        judge, corpus, parts, scope_info = build_real_judge(scope.embedder, steps=120)
+        measured(f"judge (REAL features, {scope_info['feature_dim']}-d from "
+                 f"{scope_info['endpoint']}): Venn-Abers ECE "
+                 f"{scope_info['va_ece']:.4f}, temperature {scope_info['temperature_ece']:.4f} "
+                 f"on held-out {scope_info['rows']} rows")
+    else:
+        corpus = load_corpus()
+        parts = split(len(corpus), seed=0)
+        bundle = build_judge(seed=0, steps=120)
+        judge = bundle.judge
+        measured(f"judge (CPU, unchanged from the CPU tier): Venn-Abers ECE "
+                 f"{bundle.va.ece_mean:.4f} on held-out {len(corpus)} rows")
 
     run = Run(out_dir=out_dir, judge=judge, curriculum=Curriculum(), corpus=corpus,
               parts=parts, guard=CoreGuard(), fuse=seats.SeatFuse(),
               work_dir=work_dir, dumps_dir=out_dir / "dumps",
-              renderer=LiveRenderer(endpoint=None))
+              renderer=LiveRenderer(endpoint=None), scope=scope)
     if args.diagnostic:
         run.stops = _NoStops()
         print("  DIAGNOSTIC MODE: the stop conditions are DISABLED and no band is "
@@ -1937,6 +2523,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "protocol": PROTOCOL,
         "phase": "starting",
         "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)),
+        # RUN 3's scope, as run: which arms were armed and (for the embedder) what
+        # the Judge was fit on. An unarmed scope is recorded too -- "no arm" is a
+        # fact about the run a reader is owed, not an absence.
+        "scope": {**scope.as_dict(), "judge": scope_info},
     }
     run.write_results()
 
@@ -2005,6 +2595,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                               render=render, started=started,
                               smoke_payload=smoke_payload,
                               diagnostic=args.diagnostic)
+        # collect() builds the results file fresh, so the scope rides back in here.
+        run.results["scope"] = {**scope.as_dict(), "judge": scope_info}
         run.results["failures"] = list(FAILURES)
         run.write_results()
         path = write_report(out_dir, run.results)
