@@ -96,7 +96,7 @@ class LiveSeededDmn:
         self.stats.setdefault("prompts", 0)
 
     # -- the prompt ------------------------------------------------------- #
-    def prompt_for(self, tick: int) -> tuple[str, str, str, str]:
+    def prompt_for(self, tick: int, context: Sequence[str] = ()) -> tuple[str, str, str, str]:
         """The (prompt, topic, dest, tag) this tick asks about."""
 
         phase = tick // self.focus
@@ -106,9 +106,18 @@ class LiveSeededDmn:
         shape = SHAPES[phase % len(SHAPES)].format(tag=tag, dest=dest, subject=topic)
         line = self.lines[self.cursor % len(self.lines)]
         seed = self.invariant.strip() or "none yet"
-        prompt = (
-            "Material you are thinking about:\n"
-            f"{line}\n\n"
+        # THE MEMORY FEED (edges 10/11). What the store returned for this tick's
+        # context key is ASSOCIATION MATERIAL, in the seat's own prompt: the CPU
+        # tier's SeededDmn receives the same lines (and rides them on the payload's
+        # seed), so both tiers are conditioned on the same decoded bytes. The
+        # material is CONTEXT, never an instruction: the seat still emits one
+        # question in the shape the translator reads, and the retrieved text is
+        # not trusted as a fact (only the CEN's verify-and-assert path can do that).
+        material = "".join(f"- {entry}\n" for entry in context)
+        prompt = f"Material you are thinking about:\n{line}\n\n"
+        if material:
+            prompt += f"Retrieved from memory for this context:\n{material}\n"
+        prompt += (
             f"Recent invariant the loop produced: {seed}\n"
             f"Ask about: subject `{topic}`, tag `{tag}`, destination `{dest}`.\n"
             f"Shape hint (your own wording, one sentence): {shape}\n"
@@ -118,11 +127,12 @@ class LiveSeededDmn:
 
     # -- the emission ------------------------------------------------------ #
     def emit(self, tick: int, *, retrieved: Sequence[int] = (), epoch: int = 0,
-             dst: Any = None) -> Envelope:
-        prompt, topic, _dest, tag = self.prompt_for(tick)
+             dst: Any = None, context: Sequence[str] = ()) -> Envelope:
+        prompt, topic, _dest, tag = self.prompt_for(tick, context)
         self.cursor += 1
         self.stats["prompts"] += 1
-        base = self.dmn.emit(tick, retrieved=retrieved, epoch=epoch, prompt=prompt)
+        base = self.dmn.emit(tick, retrieved=retrieved, epoch=epoch, prompt=prompt,
+                             context=context)
         payload = base.payload
         text = payload.text.strip()
         terms = list(payload.terms)

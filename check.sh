@@ -7,6 +7,8 @@
 #   Phase 2  CEN translation loop over tabled Prolog, residue == 0 per reduction
 #   Phase 3  calibrated Judge + Neural ODE regulator (ECE, phase plane, stiffness)
 #   Phase 4  end-to-end: wake -> sleep -> wake, free energy, G1-G4, M1-M7
+#   Phase 4  dmn-feed: the DMN's association edge -- retrieve by the context key,
+#            decode, carry the used ids, reconsolidate on use, P23's selection ban
 #   Phase 4  thalamus: the event/attention layer (latency, ordering, arousal,
 #            timers, alarms, the vital class, topology + residue unchanged)
 #   Phase 4  drain: the flat-cost gate -- the working set bounded and non-growing
@@ -90,6 +92,13 @@ else
 fi
 
 AION_E2E_SKIP_CHAIN=1 gate "Phase 4 end-to-end" scripts/check-e2e.sh
+
+# THE DMN MEMORY FEED'S GATE IS UNCONDITIONAL AND AFTER THE E2E. It drives one
+# 220-tick session on an ingested store and asserts the association edge (retrieve
+# by the context key, decode, carry the used ids, reconsolidate on use, P23's
+# selection ban) -- so it means something only once the loop above is green.
+# Seconds (MEASURED 6 s), and it is the gate the feed's own suite rides.
+gate "Phase 4 DMN memory feed"  scripts/check-dmn-feed.sh
 
 # THE THALAMUS GATE IS UNCONDITIONAL AND LAST, on purpose: it re-runs the stub
 # loop's golden hash (the topology claim) and then asserts the event/attention

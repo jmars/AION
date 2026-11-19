@@ -116,8 +116,18 @@ class FixtureDmn:
         self._emitted = 0
 
     def emit(self, tick: int, *, retrieved: Sequence[int] = (),
-             epoch: int = 0, dst: Node = Node.JEV) -> Envelope:
-        """One deterministic CANDIDATE envelope for ``tick``."""
+             epoch: int = 0, dst: Node = Node.JEV,
+             context: Sequence[str] = ()) -> Envelope:
+        """One deterministic CANDIDATE envelope for ``tick``.
+
+        ``context`` is the association material the memory feed decoded for this
+        tick (``dmn/feed.py``). This generator is a template over a fixed bank,
+        so it cannot condition its PROSE on it without changing the vocabulary
+        the translator reads; what it does is carry the material on the payload's
+        ``seed``, the CPU tier's documented conditioning channel -- the same
+        place the macro loop's invariant already rides, and the same thing the
+        live seat reads out of its prompt.
+        """
         rng = random.Random(f"{self.config.seed}:{tick}")
         subject = rng.choice(_SUBJECTS)
         tag_phrase = rng.choice(_TAG_PHRASES)
@@ -134,11 +144,14 @@ class FixtureDmn:
         )
         text = rng.choice(_FILLERS) + text
         terms = [f"(tagged {subject} {_tag_of(tag_phrase)})"] if tag_phrase else []
+        seed = f"(dmn-seed {self.config.seed} {tick})"
+        if context:
+            seed = f"{seed}|assoc:{len(context)}:{context[0][:60]}"
         self._emitted += 1
         return build_envelope(
             kind=Kind.CANDIDATE,
             payload=CandidatePayload(text=text, terms=terms,
-                                     seed=f"(dmn-seed {self.config.seed} {tick})",
+                                     seed=seed,
                                      retrieved=list(retrieved)),
             src=Node.DMN, dst=dst,
             id=_envelope_id(self.config.seed, tick),
@@ -196,8 +209,13 @@ class VllmDmn:
         }
 
     def request_body(self, prompt: str, retrieved: Sequence[int],
-                     image_b64: str | None = None) -> dict:
-        text = prompt or f"retrieved slots: {list(retrieved)}"
+                     image_b64: str | None = None,
+                     context: Sequence[str] = ()) -> dict:
+        material = "\n".join(f"- {line}" for line in context)
+        text = prompt or (
+            f"Retrieved from memory:\n{material}" if material
+            else f"retrieved slots: {list(retrieved)}"
+        )
         content: Any = text
         if image_b64:
             content = [
@@ -223,12 +241,14 @@ class VllmDmn:
 
     def emit(self, tick: int, *, retrieved: Sequence[int] = (),
              epoch: int = 0, dst: Node = Node.JEV, prompt: str = "",
-             image_b64: str | None = None) -> Envelope:
+             image_b64: str | None = None,
+             context: Sequence[str] = ()) -> Envelope:
         if not self.endpoint:
             raise DmnUnavailable(
                 "VllmDmn has no endpoint: set AION_DMN_ENDPOINT (the CPU tier "
                 "never constructs this class)")
-        body = json.dumps(self.request_body(prompt, retrieved, image_b64)).encode()
+        body = json.dumps(
+            self.request_body(prompt, retrieved, image_b64, context)).encode()
         request = urllib.request.Request(
             self.endpoint.rstrip("/") + "/v1/chat/completions", data=body,
             headers={"Content-Type": "application/json"}, method="POST")

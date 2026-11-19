@@ -378,6 +378,12 @@ class SeededDmn:
         "append {left} with {right}",
         "add {x} plus {y}",
     )
+    #: The focus window whose association-chosen topic is cached below. The topic
+    #: DWELLS with the question (one question per focus window), which is what
+    #: keeps a table-hit ratio meaningful: a subject that moved every tick would
+    #: ask a new goal every tick.
+    _topic_phase: int = field(default=-1, init=False, compare=False, repr=False)
+    _topic: str = field(default="", init=False, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if not self.lines:
@@ -406,19 +412,62 @@ class SeededDmn:
         return tuple(picked) if picked else ("subject",)
 
     # -- the emission ------------------------------------------------------ #
+    def topic_for(self, phase: int, context: Sequence[str] = ()) -> str:
+        """The subject this focus window asks about, given the material retrieved.
+
+        The docstring above promised a topic "drawn from the store's retrieved
+        slots when the store has any"; this is that draw, at CPU-tier grain. The
+        material is embedded and the bank's most similar subject wins -- COSINE
+        ONLY, never a priority or a count (P23's selection ban), so a subject
+        cannot be promoted by being used more. When the material shares nothing
+        positive with the bank the rotation stands, because an association that
+        is not there must not be invented.
+
+        The choice is held for the whole focus window: the retrieved set changes
+        every tick, and a subject that followed it tick-by-tick would ask a new
+        goal every tick and make the table-hit metric measure the feed instead of
+        the cache.
+        """
+
+        if not self.topics:
+            return "subject"
+        if not context:
+            return self.topics[phase % len(self.topics)]
+        if self._topic_phase != phase or self._topic not in self.topics:
+            self._topic_phase = phase
+            self._topic = self._associated_topic(context, phase)
+        return self._topic
+
+    def _associated_topic(self, context: Sequence[str], phase: int) -> str:
+        from ..memory.search import embed_many, hashing_embed
+
+        material = np.asarray(embed_many(context), dtype=np.float32).mean(axis=0)
+        scale = float(np.linalg.norm(material))
+        if scale == 0.0:
+            return self.topics[phase % len(self.topics)]
+        best_topic, best_score = "", 0.0
+        for topic in self.topics:
+            vector = hashing_embed(topic)
+            denominator = scale * float(np.linalg.norm(vector))
+            score = float(np.dot(material, vector)) / denominator if denominator else 0.0
+            if score > best_score:
+                best_topic, best_score = topic, score
+        return best_topic or self.topics[phase % len(self.topics)]
+
     def emit(self, tick: int, *, retrieved: Sequence[int] = (), epoch: int = 0,
-             dst: Any = None) -> Envelope:
+             dst: Any = None, context: Sequence[str] = ()) -> Envelope:
         from ..bus.envelope import CandidatePayload, Kind, Node
         from ..guard.tags import build_envelope
 
         if self.unbiased:
-            return self.dmn.emit(tick, retrieved=retrieved, epoch=epoch)
+            return self.dmn.emit(tick, retrieved=retrieved, epoch=epoch,
+                                 context=context)
 
         # ONE question per focus window: the template AND its operands are derived
         # from the same phase, so "the generator is working on this question" is
         # literally true and the repetition the table can serve actually occurs.
         phase = tick // self.focus
-        topic = self.topics[phase % len(self.topics)]
+        topic = self.topic_for(phase, context)
         dest = self.destinations[(tick // self.dwell) % len(self.destinations)]
         tag = self.tags[(tick // (self.dwell * 2)) % len(self.tags)]
         template = self.templates[phase % len(self.templates)]
@@ -437,12 +486,18 @@ class SeededDmn:
         )
         line = self.lines[self.cursor % len(self.lines)] if self.lines else ""
         self.cursor += 1
+        # The association material rides the SEED, the CPU tier's conditioning
+        # channel: the prose is the translator's vocabulary and must not move, but
+        # what the generator was thinking about is recorded on the emission.
+        seed = f"{self.seed_prefix}:{tick}:{line[:60]}"
+        if context:
+            seed = f"{seed}|assoc:{len(context)}:{context[0][:60]}"
         return build_envelope(
             kind=Kind.CANDIDATE,
             payload=CandidatePayload(
                 text=text,
                 terms=[f"(tagged {topic} {_tag_of(tag)})"],
-                seed=f"{self.seed_prefix}:{tick}:{line[:60]}",
+                seed=seed,
                 retrieved=list(retrieved),
             ),
             src=Node.DMN,

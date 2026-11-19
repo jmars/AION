@@ -552,6 +552,11 @@ class WakeReport:
     records: tuple[TickRecord, ...]
     free_energy: tuple[float, ...]
     invariant: str
+    #: The memory feed's session-level prints (edges 10/11). Defaults keep every
+    #: construction site that predates the feed -- ``real/metacircular/harness.py``
+    #: builds a WakeReport of its own -- working unchanged.
+    retrieval_diversity: float = 0.0
+    reconsolidations: int = 0
 
     @property
     def success_rate(self) -> float:
@@ -593,6 +598,10 @@ class WakeReport:
             f"  distinct DMN emissions in a {DISTINCT_WINDOW}-tick window: {self.distinct_n}",
             f"  |h| max {self.h_norm_max:.4f}, cadence min {self.tau_min_ms:.2f} ms",
             f"  F: first {self.free_energy[0]:.4f} last {self.free_energy[-1]:.4f}",
+            f"  memory feed: retrieved-set diversity {self.retrieval_diversity:.4f} "
+            f"(mean pairwise cosine of the k hits; a PRINT -- P23's failure shape is "
+            f"concentration, never a bar), {self.reconsolidations} slot(s) "
+            f"reconsolidated on use",
         ]
         return lines
 
@@ -702,6 +711,7 @@ class World:
         renderer: Any = None,
         seeded_dmn: Any = None,
         thalamus: Any = None,
+        feed: Any = None,
     ) -> None:
         import tempfile
         from pathlib import Path as _Path
@@ -765,6 +775,17 @@ class World:
         self.renderer = renderer if renderer is not None else Renderer()
         self.workspace = Workspace()
         self.store = store if store is not None else MemoryStore()
+        # THE MEMORY FEED (edges 10/11, dmn/feed.py). The DMN's association role
+        # reads the store the CEN reads: retrieve the top-k for THIS tick's
+        # context key (cosine only -- never priority-ranked), decode the hits into
+        # the material the generator is conditioned on, and reconsolidate what was
+        # used with the context of that use. Additive like the thalamus seam: a
+        # supplied feed replaces the default, and the default is built on whatever
+        # store the world holds.
+        from ..dmn.feed import MemoryFeed
+
+        self.feed = feed if feed is not None else MemoryFeed(
+            store=self.store, k=int(self.config.retrieval_k))
         self.server = server if server is not None else PrologServer()
         self.clock = EpochClock(self.state_dir)
         self.book = EpochBook(self.clock)
@@ -923,7 +944,14 @@ class World:
                 pass
 
         # 1. the DMN emits; the macro loop's seed goes in as TEXT, never as a wire
-        candidate_env = self._candidate(tick, epoch, ts)
+        #    The memory feed runs FIRST: this tick's context key (the sensory line
+        #    plus the invariant the loop is carrying) retrieves the store's top-k,
+        #    and the decoded hits are the association material the generator is
+        #    conditioned on. The key is the same fold the store was written with,
+        #    so a slot the curriculum ingested is a slot this tick can find.
+        feed_context = f"{line}\n{self.invariant}"
+        retrieval = self.feed.retrieve(feed_context) if self.feed is not None else None
+        candidate_env = self._candidate(tick, epoch, ts, retrieval)
         candidate = candidate_env.payload
 
         # 2. the Judge scores the candidate
@@ -1003,6 +1031,20 @@ class World:
             )
             self.renderer.present(rendered)
 
+        # 5b. ACCESS IS A WRITE. The slots this tick retrieved and USED are
+        #     reconsolidated with the emission's context (the context the DMN was
+        #     conditioned on plus what it emitted): decode -> blend -> re-encode ->
+        #     overwrite -> epoch++. The R4 guards decide -- a blend under the SNR
+        #     floor is REJECTED and the slot keeps its bytes, and the per-slot rate
+        #     limit caps how often one memory may be rewritten. A static read is
+        #     what this replaces: the same slots fed back unchanged forever.
+        blends: list[Any] = []
+        if retrieval is not None:
+            blends = list(self.feed.reconsolidate(
+                retrieval, f"{feed_context}\n{candidate.text}", self.access_clock,
+                book=self.book,
+            ))
+
         # 6. measure: the load this tick produced, the free energy it cost
         load = self._load_vector(
             goal=record_extra["goal"],
@@ -1081,6 +1123,15 @@ class World:
                 "g": record.g,
                 "conf": record.conf,
                 "divergences": divergences,
+                # THE MEMORY FEED'S RECORD (edges 10/11): the slot ids this tick
+                # retrieved and used, the material they decoded to, the retrieved
+                # set's diversity, and which of the used slots the R4 guards let
+                # this tick rewrite. Strings, because a slot id is a string.
+                "retrieved": list(retrieval.ids) if retrieval is not None else [],
+                "association": list(retrieval.material()) if retrieval is not None else [],
+                "diversity": (retrieval.diversity if retrieval is not None else 0.0),
+                "reconsolidated": [r.slot_id for r in blends if r.accepted],
+                "blends_rejected": [r.slot_id for r in blends if not r.accepted],
             }
         )
         self._divergence_log.extend(divergences)
@@ -1102,13 +1153,20 @@ class World:
         chosen = float((action or self.policy.action)["threshold"])
         return min(1.0, max(0.0, base * (chosen / 0.5)))
 
-    def _candidate(self, tick: int, epoch: int, ts: float) -> Envelope:
-        """The DMN's emission, seeded by the invariant when the chain is in budget."""
+    def _candidate(self, tick: int, epoch: int, ts: float,
+                   retrieval: Any = None) -> Envelope:
+        """The DMN's emission, seeded by the invariant and the retrieved material."""
 
         from ..bus.envelope import CandidatePayload
         from ..dmn.generator import FixtureDmn  # noqa: F401  (kept for the seam's type)
 
-        base = self.seeded_dmn.emit(tick, retrieved=(tick % 97, (tick * 7) % 97), epoch=epoch)
+        material = retrieval.material() if retrieval is not None else ()
+        # ``retrieved=()`` on the WIRE, and the used ids on the RECORD. The payload
+        # field is ``list[int]`` -- the stub's synthetic id space -- and a real slot
+        # id is a string; widening the bus's payload model is not this unit's file
+        # set, so the ids ride ``self.day`` (the DMN's own record) where the drain
+        # gate and the feed's stats already read them.
+        base = self.seeded_dmn.emit(tick, retrieved=(), epoch=epoch, context=material)
         payload = base.payload
         seed_line = ""
         if self.depth < self.config.recursion_bound:
@@ -1223,6 +1281,15 @@ class World:
         stale = sum(1 for r in records if r.stale)
         distinct = len({r.emission for r in records[-DISTINCT_WINDOW:]})
         divergences = list(self._divergence_log) + list(monitor_divergences(records))
+        # The diversity print averages over the ticks that RETRIEVED something: a
+        # session on an empty store has no retrieved set, and a 0.0 there would read
+        # as "maximally diverse" instead of "nothing to measure".
+        retrieved_rows = [row for row in self.day if row.get("retrieved")]
+        diversity = (
+            sum(float(row.get("diversity") or 0.0) for row in retrieved_rows)
+            / len(retrieved_rows) if retrieved_rows else 0.0
+        )
+        reconsolidations = sum(len(row.get("reconsolidated") or ()) for row in self.day)
         return WakeReport(
             ticks=count,
             admitted=sum(1 for r in records if r.admitted),
@@ -1247,6 +1314,8 @@ class World:
             records=tuple(records),
             free_energy=self.meter.values(count),
             invariant=self.invariant,
+            retrieval_diversity=diversity,
+            reconsolidations=reconsolidations,
         )
 
     def online_head_fit(self) -> dict[str, float]:
