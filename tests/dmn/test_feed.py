@@ -343,6 +343,49 @@ def test_a_slot_epoch_above_the_clock_does_not_kill_the_table(tmp_path):
     assert report.stale_serves == 0
 
 
+def test_the_stale_guard_counts_a_table_older_than_a_later_write(tmp_path, monkeypatch):
+    """The stale count has teeth: a serve from a table that predates a write.
+
+    The old formula (``needed and table_hit``, with ``table_hit`` requiring
+    ``not needed``) was unsatisfiable -- a count that cannot leave zero, which
+    is what run 3's "0 stale serves" was: unmeasured, not clean. The repaired
+    guard cross-checks the serve against the book's OWN numbers: a serve is
+    stale when the table's stamp is below the write epoch at the moment of the
+    serve. In a correct cache that cannot happen -- ``decide`` gates the serve
+    on the same comparison -- so the guard is a TRIPWIRE for the bug class that
+    bypasses or lies through ``decide`` (the M6 failure was the mirror image:
+    a coordinate mismatch that refused every repeat; a serve-side mismatch
+    would hand out old answers silently). The test manufactures the lie --
+    a ``decide`` that answers fresh for a table stamped below a newer write --
+    and asserts the guard counts it.
+    """
+
+    from aion.cen.epoch import InvalidationDecision
+
+    with tempfile.TemporaryDirectory(prefix="aion-feed-stale-") as directory:
+        with World(SimConfig(ticks=12, level=2), state_dir=directory,
+                   curriculum=Curriculum()) as world:
+            world.curriculum.ingest(world.store, level=2, epoch=0)
+            report = asyncio.run(world.wake(12))
+            goal = next(row["goal"] for row in world.day if row["goal"])
+            # A write lands AFTER the goal's table was stamped: the blend's
+            # no-bump path (the M6 fix's own measurement) raises write_epoch
+            # above every table the session stamped.
+            world.book.note_slot("late-write", world.book.write_epoch + 10)
+            assert world.book.decide(goal).needed, "the table is genuinely stale"
+            # The lie a serving-side bug would tell: fresh, for that old table.
+            monkeypatch.setattr(
+                world.book, "decide",
+                lambda g: InvalidationDecision(g, False, 0, world.book.write_epoch, "fresh"))
+            world.book.note_table(goal, 0)
+            record = asyncio.run(world.tick(12))
+
+    assert record.stale, (
+        "a serve from a table older than a newer write was not counted -- "
+        "the tripwire is unsatisfiable again")
+    assert report.stale_serves == 0, "the honest cache before the lie counted none"
+
+
 # --------------------------------------------------------------------------- #
 # the DMN's record, and the generator's conditioning
 # --------------------------------------------------------------------------- #

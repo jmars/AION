@@ -1434,9 +1434,12 @@ class World:
         goal = reduction.goal
         # A "tabled hit" is a goal the cache could serve because the epoch book says
         # no write touched it since. "Served stale" would be a hit the book said was
-        # stale -- which the code cannot produce, so the count is a real assertion
-        # rather than a decoration; ``purges`` (below) is what proves the check is
-        # not vacuous: the engine really does drop tables under this policy.
+        # stale -- which ``decide`` cannot produce (a needed goal is not served), so
+        # the count is a real assertion rather than a decoration; the teeth are
+        # below, not in the tautology the check used to be (stale = needed and hit,
+        # with hit requiring not-needed -- a count that cannot leave zero, which
+        # run 3's "0 stale serves" was, unmeasured). ``purges`` is what proves the
+        # tier-3 policy itself is not vacuous on the CPU tier.
         table_hit = False
         stale = False
         if goal is not None:
@@ -1444,7 +1447,17 @@ class World:
             already = goal in self._sent_goals
             if already and not decision.needed:
                 table_hit = True
-            stale = bool(already and decision.needed and table_hit)
+            # THE STALE GUARD, WITH TEETH: a serve is stale when the table that
+            # served it predates a write the serve never saw -- i.e. the table's
+            # own stamp is below the write epoch at the moment of the serve. A
+            # ``decide``-honouring cache cannot produce one (the goal would be
+            # needed and re-solved); the guard is here so that a bug in that
+            # invariant is a COUNTED number, not a silent wrong answer served.
+            table_epoch = self.book.table_epoch(goal)
+            stale = bool(
+                table_hit and table_epoch is not None
+                and table_epoch < self.book.write_epoch
+            )
             # The goal's epoch is stamped in the units ``decide`` COMPARES it
             # against, which is the write epoch and not the clock. The two are
             # equal whenever every write is a clock bump, and they diverge the
