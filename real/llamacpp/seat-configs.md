@@ -151,6 +151,69 @@ tok/s / 242 tok; image TTFT 114.0 ms / 93.86 tok/s / 17 tok; VRAM 7437 MiB loade
 the box warming up, not the model.) The DMN seat can be served on Vulkan with
 vision, on this box, today.
 
+### 2.1 The DMN served as an EMBEDDER (port 8084) — the Judge's real features
+
+The SAME weights as §2, served for a second purpose: `/v1/embeddings` is how the
+Judge reads the DMN's last hidden state instead of the CPU tier's hash stub
+(`aion/aion/judge/embedder.py`, `LlamaEmbedder`). Its own port and its own serve
+line, because `--embeddings` is a serving MODE — llama.cpp's own help calls it
+"restrict to only support embedding use case" — so one server does not do both
+jobs, and a chat seat left in that mode is a seat that cannot talk.
+
+```
+repo/file   unsloth/Qwen3-VL-8B-Instruct-GGUF
+            Qwen3-VL-8B-Instruct-Q4_K_M.gguf
+size        5027785568 bytes                    (the §2 row's file, unchanged)
+sha256      108e7ff92b78eefd3db4741885104acba514255c11b617d3c7b197a5f46efe89
+local       aion/models/dmn/Qwen3-VL-8B-Instruct-Q4_K_M.gguf   (gitignored)
+serve       llama-server -m <file> -ngl 99 -c 4096 -fa on \
+              -ctk q8_0 -ctv q8_0 --embeddings --pooling last \
+              --host 127.0.0.1 --port 8084 -np 1
+            no -mm: embedding text needs the text tower only, and the mmproj is
+            ~1.2 GiB of the VRAM the chat line (§2, 7437 MiB) spends
+endpoint    POST /v1/embeddings {"input": ["text", ...], "model": "dmn"}
+         -> {"data": [{"index": i, "embedding": [4096 floats]}, ...],
+             "usage": {"prompt_tokens": n, "total_tokens": n}}
+```
+
+The flags that are not optional, and the numbers they produce (**MEASURED** here;
+the `--pooling last` row is read from the server's own log, and `--embeddings` was
+also measured as a REFUSAL):
+
+| what | measurement |
+| --- | --- |
+| `--embeddings` | the mode flag, **MEASURED as a refusal**: a server started without it answers `POST /v1/embeddings` with HTTP 501 and the message "This server does not support embeddings. Start it with --embeddings", in 0.4 ms |
+| `--pooling last` | **REQUIRED**: this GGUF declares no pooling type — server log `model default pooling_type is [-1], but [3] was specified` — and `last` is "last hidden state" |
+| dim | **4096**, L2 norm 1.0 (`--embd-normalize 2`, the server default) |
+| `/v1/embeddings` vs `/embedding` | the OpenAI path answers `data[i].embedding`; the native one answers a nested `[[[4096]]]`. The client uses the former |
+| VRAM | **5014 MiB** loaded at ctx 4096 (idle 65 MiB), peak **5042 MiB** |
+| batching | **46.1 ms/text at batch 1, 42.1 at 8, 37.0 at 32, 30.2 at 64, 29.4 at 128**; 128 rows in one request answered in 3.76 s. The client's default batch is 64 |
+| determinism | the same text across repeat requests returns byte-identical vectors, and a text duplicated inside one request embeds identically — so a hash-vs-real comparison is a difference between feature *functions*, not between runs |
+| coverage | the committed 6000-row Judge corpus (`fixtures/judge/corpus.jsonl`) embeds in **222 s (27.0 texts/s)** at batch 64 — the real-tier gate's dominant cost |
+| empty input | refused by the server, HTTP 400 `Input content cannot be empty`; the client refuses it first, naming the row |
+| fail-closed | **MEASURED** through the shipped driver: with no endpoint the client raises a typed `EmbedderUnavailable` naming the URL and the bound, and `embed_bench.py` exits **2** rather than printing a one-column table |
+
+**THE MEASUREMENT THIS SERVING LINE EXISTS FOR** — the hash-vs-real ECE table,
+`bash aion/scripts/check-real-embedder.sh`, held-out split (n=1980), Venn-Abers
+primary, same corpus / same split / same 400-step fit for both columns
+(**MEASURED**, 2026-11-19):
+
+| features | ECE (mean) | novelty | relevance | safety | mean interval width | acc |
+| --- | --- | --- | --- | --- | --- | --- |
+| hash(32) | **0.0127** | 0.0197 | 0.0104 | 0.0079 | 0.0096 | 0.9227 |
+| real(4096) | **0.0170** | 0.0317 | 0.0097 | 0.0095 | 0.0093 | 0.9241 |
+
+Both columns clear the Phase-3 bound (ECE ≤ 0.05). The real features land **+0.0043
+ECE (worse) and +0.0014 accuracy (better)**, with slightly narrower intervals.
+**INTERPRETATION:** both deltas sit inside one 15-bin ECE's noise at n=1980, so the
+honest reading is "no measured advantage on this corpus" rather than "real is
+worse". That is a fact about the corpus, not the seat: the fixture labels come from
+a generator whose families (code / guard / prose / task / external / param) a
+32-slot symbol hash already separates, so this corpus measures the embedder's TASK,
+not its ADVANTAGE. Whether the DMN's own features help on real candidates is a
+question only a real run can answer — the table makes the comparison reproducible,
+which is what it can do.
+
 ---
 
 ## 3. Seat C — CEN, DeepSeek-R1-Distill-Llama-8B (REVISION 7: the substrate swap)
@@ -279,6 +342,9 @@ bash aion/real/llamacpp/probe_dmn.sh
 bash aion/real/llamacpp/probe_cen.sh
 python3 aion/real/llamacpp/cen_prompt_bench.py --variants V0,V1,V2,V3 --temp 0.6
                                                    # the prompt-shape table (§3.1)
+bash aion/scripts/check-real-embedder.sh           # the hash-vs-real ECE table (§2.1):
+                                                   # serves the DMN as an embedder (port
+                                                   # 8084), prints the table, tears down
 ```
 
 Downloads are **not** automated anywhere in this lane: fetch the three files from
