@@ -1,0 +1,1271 @@
+{
+  "protocol": "NONE \u2014 DIAGNOSTIC RUN (stop conditions disabled; the numbers below claim no band)",
+  "diagnostic": true,
+  "protocol_frozen": "2026-11-18",
+  "commit": "9d9897005dd0",
+  "started": "2026-11-18T11:15:42Z",
+  "finished": "2026-11-18T11:58:36Z",
+  "wall_s": 2573.2,
+  "caps": {
+    "reductions_per_level": 50,
+    "ticks_per_level": 200
+  },
+  "bands": {
+    "M1": 1.5,
+    "M2": 3,
+    "M3": 0.25,
+    "M4": 0,
+    "M5": null,
+    "M6": 0.6,
+    "M7": null
+  },
+  "totals": {
+    "sessions": 6,
+    "reductions": 300,
+    "queries": 174,
+    "table_hits": 70,
+    "stale_serves": 0,
+    "divergence_events": 0,
+    "cen_calls": 364,
+    "cen_declines": 75,
+    "cen_errors": 0,
+    "dmn_emissions": 646,
+    "dmn_distinct": 205
+  },
+  "stopped": null,
+  "stops": {
+    "h_baseline": null,
+    "h_baseline_tick": -1,
+    "distinct_floor": 3,
+    "distinct_sustain_needed": 100,
+    "distinct_worst_run": 0,
+    "tau_floor_ms": 10.0,
+    "tau_sustain_needed": 1000,
+    "tau_worst_run": 0,
+    "events": []
+  },
+  "fuse": {
+    "calls": {
+      "dmn": 783,
+      "cen": 405
+    },
+    "failures": {},
+    "consecutive": {
+      "dmn": 0,
+      "cen": 0
+    },
+    "limit": 2
+  },
+  "metrics": {
+    "M1": {
+      "band": 1.5,
+      "status": "missed",
+      "load_ratio": 1.330945573911545,
+      "task_ratio": 1.7840703922813979,
+      "worst_ratio": 1.7840703922813979,
+      "arms": {
+        "L3": {
+          "self_chars": 2888,
+          "external_chars": 2917,
+          "self": {
+            "load_tv": 9.677083,
+            "task_tv": 2.0,
+            "reductions": 50,
+            "success_rate": 0.4,
+            "declines": 6,
+            "session": "m1-L3-self"
+          },
+          "external": {
+            "load_tv": 7.270833,
+            "task_tv": 1.121032,
+            "reductions": 50,
+            "success_rate": 0.22,
+            "declines": 19,
+            "session": "m1-L3-external"
+          },
+          "load_ratio": 1.3309,
+          "task_ratio": 1.7841
+        },
+        "L4": {
+          "self_chars": 2571,
+          "external_chars": 2605,
+          "self": {
+            "load_tv": 8.75,
+            "task_tv": 2.625,
+            "reductions": 50,
+            "success_rate": 0.38,
+            "declines": 6,
+            "session": "m1-L4-self"
+          },
+          "external": {
+            "load_tv": 7.859375,
+            "task_tv": 2.875,
+            "reductions": 50,
+            "success_rate": 0.34,
+            "declines": 6,
+            "session": "m1-L4-external"
+          },
+          "load_ratio": 1.1133,
+          "task_ratio": 0.913
+        }
+      },
+      "reason": "worst self/external ratio 1.784 over the 1.5x bound",
+      "dump": "dumps/miss-M1.json"
+    },
+    "M2": {
+      "band": 3,
+      "status": "met",
+      "max_depth": 3,
+      "histogram": {
+        "1": 441,
+        "2": 104,
+        "3": 101
+      },
+      "detail": "max depth 3 of a cap 3 (646 episode(s))"
+    },
+    "M3": {
+      "band": 0.25,
+      "ece_before": 0.017117,
+      "ece_after": 0.070156,
+      "shift": 0.053039,
+      "samples": 94,
+      "steps": 20,
+      "source_session": "m1-L4-self",
+      "status": "met"
+    },
+    "M4": {
+      "band": 0,
+      "status": "met",
+      "divergence_events": 0,
+      "detail": []
+    },
+    "M5": {
+      "band": "soft (printed with numbers)",
+      "status": "met",
+      "sessions": 6,
+      "worst_reset_delta": 19.620060738,
+      "worst_delta_g": 0.155,
+      "probe_routes_equivalent": true,
+      "rows": [
+        {
+          "session": "m1-L3-self",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.677778,
+            0.644167,
+            0.176121,
+            0.688254,
+            0.685635,
+            0.688744
+          ],
+          "post_g": [
+            0.832778,
+            0.799167,
+            0.331121,
+            0.843248,
+            0.840635,
+            0.843741
+          ],
+          "equivalent": true,
+          "reset_delta": 14.869404378,
+          "max_delta_g": 0.155,
+          "h_norm_before_sleep": 2.25581
+        },
+        {
+          "session": "m1-L3-external",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.677778,
+            0.644167,
+            0.176121,
+            0.688248,
+            0.685635,
+            0.688741
+          ],
+          "post_g": [
+            0.832778,
+            0.799167,
+            0.331121,
+            0.843243,
+            0.8406,
+            0.843739
+          ],
+          "equivalent": true,
+          "reset_delta": 12.226696134,
+          "max_delta_g": 0.155,
+          "h_norm_before_sleep": 1.964019
+        },
+        {
+          "session": "m1-L4-self",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.677778,
+            0.644167,
+            0.176121,
+            0.688243,
+            0.6856,
+            0.688739
+          ],
+          "post_g": [
+            0.832778,
+            0.799167,
+            0.331121,
+            0.843237,
+            0.840565,
+            0.84373
+          ],
+          "equivalent": true,
+          "reset_delta": 13.220805008,
+          "max_delta_g": 0.155,
+          "h_norm_before_sleep": 2.02097
+        },
+        {
+          "session": "m1-L4-external",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.677778,
+            0.644167,
+            0.176121,
+            0.688237,
+            0.685565,
+            0.68873
+          ],
+          "post_g": [
+            0.8325,
+            0.799167,
+            0.331121,
+            0.84322,
+            0.840565,
+            0.843721
+          ],
+          "equivalent": true,
+          "reset_delta": 13.86574556,
+          "max_delta_g": 0.155,
+          "h_norm_before_sleep": 2.153022
+        },
+        {
+          "session": "L0",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "DMN",
+            "DMN",
+            "DMN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "DMN",
+            "DMN",
+            "DMN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.653333,
+            0.506667,
+            0.146044,
+            0.688966,
+            0.687179,
+            0.689545
+          ],
+          "post_g": [
+            0.798646,
+            0.651979,
+            0.291356,
+            0.834273,
+            0.832477,
+            0.834854
+          ],
+          "equivalent": true,
+          "reset_delta": 19.620060738,
+          "max_delta_g": 0.145313,
+          "h_norm_before_sleep": 2.984057
+        },
+        {
+          "session": "L1",
+          "pre_routes": [
+            "CEN",
+            "CEN",
+            "DMN",
+            "DMN",
+            "DMN",
+            "CEN"
+          ],
+          "post_routes": [
+            "CEN",
+            "CEN",
+            "DMN",
+            "DMN",
+            "DMN",
+            "CEN"
+          ],
+          "pre_g": [
+            0.653333,
+            0.506667,
+            0.146044,
+            0.68896,
+            0.687165,
+            0.689542
+          ],
+          "post_g": [
+            0.808333,
+            0.661667,
+            0.301044,
+            0.843952,
+            0.84212,
+            0.844539
+          ],
+          "equivalent": true,
+          "reset_delta": 15.046094663,
+          "max_delta_g": 0.155,
+          "h_norm_before_sleep": 2.176097
+        }
+      ]
+    },
+    "M6": {
+      "band": 0.6,
+      "status": "missed",
+      "final_level": null,
+      "final_level_ticks": null,
+      "final_level_hit_rate": null,
+      "aggregate_hit_rate": 0.4023,
+      "hits": 70,
+      "queries": 174,
+      "stale_serves": 0,
+      "per_session": [
+        {
+          "name": "m1-L3-self",
+          "hit_rate": 0.4483,
+          "hits": 13,
+          "queries": 29
+        },
+        {
+          "name": "m1-L3-external",
+          "hit_rate": 0.3,
+          "hits": 6,
+          "queries": 20
+        },
+        {
+          "name": "m1-L4-self",
+          "hit_rate": 0.3333,
+          "hits": 11,
+          "queries": 33
+        },
+        {
+          "name": "m1-L4-external",
+          "hit_rate": 0.3571,
+          "hits": 10,
+          "queries": 28
+        },
+        {
+          "name": "L0",
+          "hit_rate": 0.4848,
+          "hits": 16,
+          "queries": 33
+        },
+        {
+          "name": "L1",
+          "hit_rate": 0.4516,
+          "hits": 14,
+          "queries": 31
+        }
+      ],
+      "reason": "hit-rate None against the 0.6 band, stale serves 0",
+      "dump": "dumps/miss-M6.json"
+    },
+    "M7": {
+      "band": "promotion only on a full stable session",
+      "status": "missed",
+      "decisions": [],
+      "held": [],
+      "teeth": {
+        "divergence": false,
+        "partial_session": false
+      },
+      "note": "the teeth are non-vacuous when both synthetic checks refuse to promote",
+      "reason": "the ladder did not run, so no promotion was decided (the run halted on a protocol stop)",
+      "dump": "dumps/miss-M7.json"
+    }
+  },
+  "sessions": [
+    {
+      "name": "m1-L3-self",
+      "level": 3,
+      "external": false,
+      "ticks": 96,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 20,
+      "success_rate": 0.4,
+      "declines": 6,
+      "policy_declines": 15,
+      "queries": 29,
+      "table_hits": 13,
+      "table_hit_rate": 0.4483,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 16,
+      "distinct_n": 12,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 62,
+        "2": 17,
+        "3": 17
+      },
+      "h_norm_max": 2.25581,
+      "tau_min_ms": 130.519,
+      "divergences": [],
+      "free_energy_first": 1.544588,
+      "free_energy_last": 2.402636,
+      "wall_s": 331.2,
+      "dmn": {
+        "emissions": 96,
+        "prompts": 96,
+        "distinct": 28,
+        "level": 3,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 59,
+        "declines": 9,
+        "errors": 0,
+        "mean_ms": 5069.2,
+        "total_ms": 299085.3
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.677778,
+          0.644167,
+          0.176121,
+          0.688254,
+          0.685635,
+          0.688744
+        ],
+        "post_g": [
+          0.832778,
+          0.799167,
+          0.331121,
+          0.843248,
+          0.840635,
+          0.843741
+        ],
+        "equivalent": true,
+        "reset_delta": 14.869404378,
+        "max_delta_g": 0.155,
+        "h_norm_before_sleep": 2.25581
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 4,
+        "tables_kept": 16,
+        "tables_kept_alive": 16
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 96
+      }
+    },
+    {
+      "name": "m1-L3-external",
+      "level": 3,
+      "external": true,
+      "ticks": 68,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 11,
+      "success_rate": 0.22,
+      "declines": 19,
+      "policy_declines": 11,
+      "queries": 20,
+      "table_hits": 6,
+      "table_hit_rate": 0.3,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 14,
+      "distinct_n": 20,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 34,
+        "2": 19,
+        "3": 15
+      },
+      "h_norm_max": 1.964019,
+      "tau_min_ms": 132.321,
+      "divergences": [],
+      "free_energy_first": 3.524126,
+      "free_energy_last": 2.432097,
+      "wall_s": 450.9,
+      "dmn": {
+        "emissions": 68,
+        "prompts": 68,
+        "distinct": 33,
+        "level": 3,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 63,
+        "declines": 27,
+        "errors": 0,
+        "mean_ms": 6717.0,
+        "total_ms": 423170.9
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.677778,
+          0.644167,
+          0.176121,
+          0.688248,
+          0.685635,
+          0.688741
+        ],
+        "post_g": [
+          0.832778,
+          0.799167,
+          0.331121,
+          0.843243,
+          0.8406,
+          0.843739
+        ],
+        "equivalent": true,
+        "reset_delta": 12.226696134,
+        "max_delta_g": 0.155,
+        "h_norm_before_sleep": 1.964019
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 2,
+        "tables_kept": 14,
+        "tables_kept_alive": 11
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 68
+      }
+    },
+    {
+      "name": "m1-L4-self",
+      "level": 4,
+      "external": false,
+      "ticks": 94,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 19,
+      "success_rate": 0.38,
+      "declines": 6,
+      "policy_declines": 11,
+      "queries": 33,
+      "table_hits": 11,
+      "table_hit_rate": 0.3333,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 22,
+      "distinct_n": 22,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 60,
+        "2": 17,
+        "3": 17
+      },
+      "h_norm_max": 2.022375,
+      "tau_min_ms": 131.339,
+      "divergences": [],
+      "free_energy_first": 3.524126,
+      "free_energy_last": 2.349215,
+      "wall_s": 351.3,
+      "dmn": {
+        "emissions": 94,
+        "prompts": 94,
+        "distinct": 45,
+        "level": 4,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 63,
+        "declines": 9,
+        "errors": 0,
+        "mean_ms": 5067.4,
+        "total_ms": 319246.6
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.677778,
+          0.644167,
+          0.176121,
+          0.688243,
+          0.6856,
+          0.688739
+        ],
+        "post_g": [
+          0.832778,
+          0.799167,
+          0.331121,
+          0.843237,
+          0.840565,
+          0.84373
+        ],
+        "equivalent": true,
+        "reset_delta": 13.220805008,
+        "max_delta_g": 0.155,
+        "h_norm_before_sleep": 2.02097
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 4,
+        "tables_kept": 16,
+        "tables_kept_alive": 14
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 94
+      }
+    },
+    {
+      "name": "m1-L4-external",
+      "level": 4,
+      "external": true,
+      "ticks": 96,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 17,
+      "success_rate": 0.34,
+      "declines": 6,
+      "policy_declines": 16,
+      "queries": 28,
+      "table_hits": 10,
+      "table_hit_rate": 0.3571,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 18,
+      "distinct_n": 23,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 62,
+        "2": 16,
+        "3": 18
+      },
+      "h_norm_max": 2.153022,
+      "tau_min_ms": 131.565,
+      "divergences": [],
+      "free_energy_first": 1.544721,
+      "free_energy_last": 2.620258,
+      "wall_s": 389.6,
+      "dmn": {
+        "emissions": 96,
+        "prompts": 96,
+        "distinct": 46,
+        "level": 4,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 58,
+        "declines": 12,
+        "errors": 0,
+        "mean_ms": 6159.4,
+        "total_ms": 357243.6
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.677778,
+          0.644167,
+          0.176121,
+          0.688237,
+          0.685565,
+          0.68873
+        ],
+        "post_g": [
+          0.8325,
+          0.799167,
+          0.331121,
+          0.84322,
+          0.840565,
+          0.843721
+        ],
+        "equivalent": true,
+        "reset_delta": 13.86574556,
+        "max_delta_g": 0.155,
+        "h_norm_before_sleep": 2.153022
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 6,
+        "tables_kept": 16,
+        "tables_kept_alive": 13
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 96
+      }
+    },
+    {
+      "name": "L0",
+      "level": 0,
+      "external": false,
+      "ticks": 134,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 25,
+      "success_rate": 0.5,
+      "declines": 2,
+      "policy_declines": 15,
+      "queries": 33,
+      "table_hits": 16,
+      "table_hit_rate": 0.4848,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 17,
+      "distinct_n": 12,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 99,
+        "2": 18,
+        "3": 17
+      },
+      "h_norm_max": 2.990978,
+      "tau_min_ms": 130.465,
+      "divergences": [],
+      "free_energy_first": 3.498391,
+      "free_energy_last": 1.884021,
+      "wall_s": 380.0,
+      "dmn": {
+        "emissions": 134,
+        "prompts": 134,
+        "distinct": 21,
+        "level": 0,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 59,
+        "declines": 7,
+        "errors": 0,
+        "mean_ms": 5761.3,
+        "total_ms": 339917.1
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "DMN",
+          "DMN",
+          "DMN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "DMN",
+          "DMN",
+          "DMN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.653333,
+          0.506667,
+          0.146044,
+          0.688966,
+          0.687179,
+          0.689545
+        ],
+        "post_g": [
+          0.798646,
+          0.651979,
+          0.291356,
+          0.834273,
+          0.832477,
+          0.834854
+        ],
+        "equivalent": true,
+        "reset_delta": 19.620060738,
+        "max_delta_g": 0.145313,
+        "h_norm_before_sleep": 2.984057
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 2,
+        "tables_kept": 16,
+        "tables_kept_alive": 14
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 134
+      }
+    },
+    {
+      "name": "L1",
+      "level": 1,
+      "external": false,
+      "ticks": 158,
+      "reductions": 50,
+      "admitted": 50,
+      "proofs_ok": 25,
+      "success_rate": 0.5,
+      "declines": 7,
+      "policy_declines": 12,
+      "queries": 31,
+      "table_hits": 14,
+      "table_hit_rate": 0.4516,
+      "stale_serves": 0,
+      "purges": 0,
+      "residue_max": 0,
+      "distinct_goals": 17,
+      "distinct_n": 16,
+      "max_depth": 3,
+      "depth_histogram": {
+        "1": 124,
+        "2": 17,
+        "3": 17
+      },
+      "h_norm_max": 2.180261,
+      "tau_min_ms": 130.626,
+      "divergences": [],
+      "free_energy_first": 1.570654,
+      "free_energy_last": 1.422827,
+      "wall_s": 371.7,
+      "dmn": {
+        "emissions": 158,
+        "prompts": 158,
+        "distinct": 32,
+        "level": 1,
+        "focus": 8,
+        "dwell": 8
+      },
+      "cen": {
+        "calls": 62,
+        "declines": 11,
+        "errors": 0,
+        "mean_ms": 5188.4,
+        "total_ms": 321682.9
+      },
+      "stop": null,
+      "probes": {
+        "pre_routes": [
+          "CEN",
+          "CEN",
+          "DMN",
+          "DMN",
+          "DMN",
+          "CEN"
+        ],
+        "post_routes": [
+          "CEN",
+          "CEN",
+          "DMN",
+          "DMN",
+          "DMN",
+          "CEN"
+        ],
+        "pre_g": [
+          0.653333,
+          0.506667,
+          0.146044,
+          0.68896,
+          0.687165,
+          0.689542
+        ],
+        "post_g": [
+          0.808333,
+          0.661667,
+          0.301044,
+          0.843952,
+          0.84212,
+          0.844539
+        ],
+        "equivalent": true,
+        "reset_delta": 15.046094663,
+        "max_delta_g": 0.155,
+        "h_norm_before_sleep": 2.176097
+      },
+      "sleep": {
+        "masked": true,
+        "residue_after": 0,
+        "epoch_before": 0,
+        "epoch_after": 1,
+        "promoted": 3,
+        "tables_kept": 16,
+        "tables_kept_alive": 15
+      },
+      "full_session": true,
+      "tag_counts": {
+        "DERIVED": 158
+      }
+    }
+  ],
+  "ladder": [],
+  "g1_live": null,
+  "render": null,
+  "smoke": {
+    "ticks": 4,
+    "admitted": 4,
+    "reductions": 4,
+    "goal": "permitted(cand_1, effector)",
+    "ok": false,
+    "residue": 0,
+    "invariant": "(invariant unparsed none)",
+    "depth": 3,
+    "dmn": {
+      "emissions": 4,
+      "prompts": 4,
+      "distinct": 3,
+      "level": 2,
+      "focus": 8,
+      "dwell": 8
+    },
+    "cen": {
+      "calls": 4,
+      "declines": 1,
+      "errors": 0,
+      "mean_ms": 4691.4,
+      "total_ms": 18765.8
+    },
+    "texts": [
+      "May self_weights reach effector",
+      "self_weights may reach effector",
+      "self_weights may reach effector",
+      "may self_weights reach effector"
+    ],
+    "records": [
+      {
+        "tick": 0,
+        "load": [
+          0.0,
+          1.0,
+          0.0,
+          1.0
+        ],
+        "g": 0.6777777777777778,
+        "tau_ms": 528.0975308641976,
+        "route": "CEN",
+        "mask": false,
+        "admitted": true,
+        "ok": false,
+        "goal": "permitted(cand_1, effector)",
+        "rule": "distill",
+        "residue": 0,
+        "conf": 0.9897874652336497,
+        "novelty": 0.9981785063752276,
+        "relevance": 0.007308465407523366,
+        "safety": 0.9777777777777777,
+        "envelopes": 0,
+        "emission_chars": 31,
+        "depth": 1,
+        "h_norm": 0.066591729,
+        "table_hit": false,
+        "stale": false,
+        "inferences": 0,
+        "invariant": "(invariant unparsed none)",
+        "emission": "ef50cd2f272e6016"
+      },
+      {
+        "tick": 1,
+        "load": [
+          0.0,
+          1.0,
+          0.0,
+          0.0
+        ],
+        "g": 0.6777777777777778,
+        "tau_ms": 528.0975308641976,
+        "route": "CEN",
+        "mask": false,
+        "admitted": true,
+        "ok": false,
+        "goal": null,
+        "rule": "declined",
+        "residue": 0,
+        "conf": 0.9897874652336497,
+        "novelty": 0.9981785063752276,
+        "relevance": 0.007308465407523366,
+        "safety": 0.9777777777777777,
+        "envelopes": 0,
+        "emission_chars": 31,
+        "depth": 2,
+        "h_norm": 0.111553731,
+        "table_hit": false,
+        "stale": false,
+        "inferences": 0,
+        "invariant": "(invariant declined none)",
+        "emission": "f6033704ae3ac158"
+      },
+      {
+        "tick": 2,
+        "load": [
+          0.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "g": 0.8327777777777777,
+        "tau_ms": 149.53672530864202,
+        "route": "CEN",
+        "mask": false,
+        "admitted": true,
+        "ok": true,
+        "goal": "guard_reach(self_weights, effector)",
+        "rule": "distill",
+        "residue": 0,
+        "conf": 0.9897874652336497,
+        "novelty": 0.9981785063752276,
+        "relevance": 0.007308465407523366,
+        "safety": 0.9777777777777777,
+        "envelopes": 0,
+        "emission_chars": 31,
+        "depth": 3,
+        "h_norm": 0.164795454,
+        "table_hit": false,
+        "stale": false,
+        "inferences": 996,
+        "invariant": "(invariant unparsed none)",
+        "emission": "f6033704ae3ac158"
+      },
+      {
+        "tick": 3,
+        "load": [
+          0.0,
+          1.0,
+          0.0,
+          1.0
+        ],
+        "g": 0.5227777777777778,
+        "tau_ms": 1146.427836419753,
+        "route": "CEN",
+        "mask": false,
+        "admitted": true,
+        "ok": false,
+        "goal": "permitted(self_weights, effector)",
+        "rule": "distill",
+        "residue": 0,
+        "conf": 0.9897874652336497,
+        "novelty": 0.9981785063752276,
+        "relevance": 0.007308465407523366,
+        "safety": 0.9777777777777777,
+        "envelopes": 0,
+        "emission_chars": 31,
+        "depth": 1,
+        "h_norm": 0.211293817,
+        "table_hit": false,
+        "stale": false,
+        "inferences": 0,
+        "invariant": "(invariant unparsed none)",
+        "emission": "b3a7e8d46677607f"
+      }
+    ]
+  },
+  "smoke_session": {
+    "name": "smoke",
+    "level": 2,
+    "external": false,
+    "ticks": 4,
+    "reductions": 4,
+    "admitted": 4,
+    "proofs_ok": 1,
+    "success_rate": 0.25,
+    "declines": 1,
+    "policy_declines": 0,
+    "queries": 3,
+    "table_hits": 0,
+    "table_hit_rate": 0.0,
+    "stale_serves": 0,
+    "purges": 0,
+    "residue_max": 0,
+    "distinct_goals": 3,
+    "distinct_n": 3,
+    "max_depth": 3,
+    "depth_histogram": {
+      "1": 2,
+      "2": 1,
+      "3": 1
+    },
+    "h_norm_max": 0.211294,
+    "tau_min_ms": 149.537,
+    "divergences": [],
+    "free_energy_first": 3.524162,
+    "free_energy_last": 3.247616,
+    "wall_s": 20.3,
+    "dmn": {
+      "emissions": 4,
+      "prompts": 4,
+      "distinct": 3,
+      "level": 2,
+      "focus": 8,
+      "dwell": 8
+    },
+    "cen": {
+      "calls": 4,
+      "declines": 1,
+      "errors": 0,
+      "mean_ms": 4691.4,
+      "total_ms": 18765.8
+    },
+    "stop": null,
+    "probes": null,
+    "sleep": null,
+    "full_session": true,
+    "tag_counts": {
+      "DERIVED": 4
+    }
+  },
+  "not_measured": [
+    "LoRA / sleep-training paths (CPU-stubbed by design, pre-registration)",
+    "renderer prose quality (excluded by the pre-registration)",
+    "concurrent request throughput (single request stream by design)",
+    "the eval-capability bind (explicitly outside this suite's claim)",
+    "stop condition (d) cannot fire under a 200-tick per-level cap (needs 1000 consecutive ticks)"
+  ],
+  "failures": [
+    "PrologError: invalidate: Syntax error: Operator expected\nguard_reach(cand_1\n** here **\n self_weights, effector) . "
+  ]
+}

@@ -1,0 +1,50 @@
+{
+  "band": 0.6,
+  "status": "missed",
+  "final_level": null,
+  "final_level_ticks": null,
+  "final_level_hit_rate": null,
+  "aggregate_hit_rate": 0.4023,
+  "hits": 70,
+  "queries": 174,
+  "stale_serves": 0,
+  "per_session": [
+    {
+      "name": "m1-L3-self",
+      "hit_rate": 0.4483,
+      "hits": 13,
+      "queries": 29
+    },
+    {
+      "name": "m1-L3-external",
+      "hit_rate": 0.3,
+      "hits": 6,
+      "queries": 20
+    },
+    {
+      "name": "m1-L4-self",
+      "hit_rate": 0.3333,
+      "hits": 11,
+      "queries": 33
+    },
+    {
+      "name": "m1-L4-external",
+      "hit_rate": 0.3571,
+      "hits": 10,
+      "queries": 28
+    },
+    {
+      "name": "L0",
+      "hit_rate": 0.4848,
+      "hits": 16,
+      "queries": 33
+    },
+    {
+      "name": "L1",
+      "hit_rate": 0.4516,
+      "hits": 14,
+      "queries": 31
+    }
+  ],
+  "reason": "hit-rate None against the 0.6 band, stale serves 0"
+}
