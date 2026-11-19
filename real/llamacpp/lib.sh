@@ -28,7 +28,23 @@ AION_MODELS=${AION_MODELS:-$AION_LANE/models}
 GPU_LOCK=${AION_GPU_LOCK:-$AION_MODELS/.gpu.lock}
 GPU_LOCK_TIMEOUT=${AION_GPU_LOCK_TIMEOUT:-3600}
 PROBE_PY=$AION_REAL_DIR/openai_probe.py
-VRAM_USED=/sys/class/drm/card1/device/mem_info_vram_used
+# VRAM_USED — the AMD card's VRAM counter, resolved by DRIVER, never by index.
+# The container rebuild re-enumerated the cards (MEASURED, ledger #1073): card1 is
+# the i915 A770 now and exposes no mem_info_vram_used, so the hardcoded index made
+# every probe below print 0 MiB. The driver is the stable name; the index is not.
+vram_used_path() {
+  local d
+  for d in /sys/class/drm/card*/device; do
+    [ "$(sed -n 's/^DRIVER=//p' "$d/uevent" 2>/dev/null)" = amdgpu ] || continue
+    printf '%s\n' "$d/mem_info_vram_used"
+    return 0
+  done
+  return 1
+}
+
+# No amdgpu card bound: keep the old path so vram_mb() still answers 0 rather than
+# reading an empty variable (a probe's VRAM line is a note, not the measurement).
+VRAM_USED=$(vram_used_path) || VRAM_USED=/sys/class/drm/card1/device/mem_info_vram_used
 
 resolve_llama_bin() {
   if [ -n "${AION_LLAMA_BIN:-}" ]; then

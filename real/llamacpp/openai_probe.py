@@ -12,9 +12,10 @@ how, stated so nobody has to read the code to trust a number:
               tokens/s AFTER the first token — the number that answers "is this
               seat fast enough", not the number that rewards short prompts.
   total     = completion_tokens / whole-request wall time, the honest e2e rate.
-  VRAM      = /sys/class/drm/card1/device/mem_info_vram_used, read before the
-              request and after it, in MiB. Card-level (this box has one GPU and
-              another worker shares it — hence the lock, not the delta).
+  VRAM      = the amdgpu card's mem_info_vram_used (found by DRIVER= in the DRM
+              uevent, never by card index — the rebuild moved it, ledger #1073),
+              read before the request and after it, in MiB. Card-level (another
+              worker may share the card — hence the lock, not the delta).
 
 REASONING, kept separate from the answer because a thinking seat has two streams.
 A reasoning model's chat template puts its deliberation in a think block, and
@@ -33,6 +34,7 @@ and a probe that graded its own answer would be measuring itself.
 
 import argparse
 import base64
+import glob
 import json
 import re
 import struct
@@ -42,16 +44,37 @@ import urllib.error
 import urllib.request
 import zlib
 
-VRAM_USED = "/sys/class/drm/card1/device/mem_info_vram_used"
+#: Where the AMD card's VRAM counter lives. Resolved by DRIVER, never by index: the
+#: container rebuild re-enumerated the cards (MEASURED, ledger #1073) -- card1 is the
+#: i915 A770 now and exposes no mem_info_vram_used, so a hardcoded index answers -1
+#: and every VRAM line a probe prints would be a lie.
+DRM_ROOT = "/sys/class/drm"
 
 #: The markers a thinking template wraps its deliberation in, so a server that
 #: leaves them inline (--reasoning-format none) is still recognised as thinking.
 _THINK_MARK = re.compile(r"</?think(?:ing)?>", re.I)
 
 
+def vram_path():
+    """The amdgpu card's mem_info_vram_used, or None when no amdgpu card is bound."""
+
+    for card in sorted(glob.glob(DRM_ROOT + "/card*/device/uevent")):
+        try:
+            with open(card) as f:
+                lines = f.read().splitlines()
+        except OSError:
+            continue
+        if "DRIVER=amdgpu" in lines:
+            return card.rsplit("/", 1)[0] + "/mem_info_vram_used"
+    return None
+
+
 def vram_mb():
+    path = vram_path()
+    if path is None:
+        return -1
     try:
-        with open(VRAM_USED) as f:
+        with open(path) as f:
             return int(f.read().strip()) // 1048576
     except OSError:
         return -1

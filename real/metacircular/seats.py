@@ -15,6 +15,14 @@ goal (MEASURED in ``real/llamacpp/probe_cen.sh``: 1024/1024 and 2048/2048
 reasoning chunks with an EMPTY answer on 2 of 3 samples). The pre-registration's
 roster line says "temp 0.6"; the budget is how that temp becomes usable.
 
+THE PLACEMENT. :data:`DEVICES` is ``seat-configs.md`` §4's table as data: the two
+seats whose footprint does not fit beside DMN + CEN on the 9070 (renderer 5953,
+embedder 4936 MiB) are served on the A770, the rest on the 9070, and EVERY serve
+line names its card -- so the placement is in the argv the run logs rather than in
+an assumption about what llama.cpp enumerates first. Run 3 arms the embedder seat
+too (:data:`EMBEDDER`, the DMN's GGUF in embeddings mode); it is served only when
+the scope asks for it, so an unarmed run is still runs 1 and 2's three serves.
+
 TWO RULES THIS MODULE ENFORCES RATHER THAN DOCUMENTS:
 
 1. **The GPU lock.** ``models/.gpu.lock`` is held (``flock``) for the whole live
@@ -49,7 +57,11 @@ LANE = Path(__file__).resolve().parents[2]
 MODELS = Path(os.environ.get("AION_MODELS") or (LANE / "models"))
 GPU_LOCK = Path(os.environ.get("AION_GPU_LOCK") or (MODELS / ".gpu.lock"))
 GPU_LOCK_TIMEOUT = float(os.environ.get("AION_GPU_LOCK_TIMEOUT", "3600"))
-VRAM_USED = Path("/sys/class/drm/card1/device/mem_info_vram_used")
+#: Where the AMD card's VRAM counter lives. Resolved by DRIVER, never by index: the
+#: container rebuild re-enumerated the cards (MEASURED, ledger #1073) -- card1 is the
+#: i915 A770 now and exposes no ``mem_info_vram_used``, so a hardcoded index answers
+#: -1 and every "VRAM N MiB" line this run prints would be a lie.
+DRM_ROOT = Path("/sys/class/drm")
 
 #: The pins ``seat-configs.md`` records, as the harness prints them.
 PINS: dict[str, dict[str, Any]] = {
@@ -93,10 +105,43 @@ DREAM: dict[str, Any] = {
     "temp": 0.9,
 }
 
+#: THE EMBEDDER SEAT (run 3's ``AION_MC_EMBEDDER`` arm, ``seat-configs.md`` §2.1).
+#: The DMN's OWN GGUF served in llama.cpp's embeddings mode: same file, same sha256,
+#: a second serve line (``--embeddings --pooling last``) and NO ``-mm`` -- the
+#: projector is ~1.2 GiB of VRAM the text tower does not need. Its own port because
+#: ``--embeddings`` is a serving MODE: a chat seat left in it cannot talk.
+#:
+#: Deliberately NOT in :data:`PINS`, for the twin's reason: ``PINS`` is the WAKING
+#: roster every run requires, and this seat is served only when the arm is armed.
+EMBEDDER: dict[str, Any] = {
+    "weights": ("dmn/Qwen3-VL-8B-Instruct-Q4_K_M.gguf",),
+    "sha256": "108e7ff92b78eefd3db4741885104acba514255c11b617d3c7b197a5f46efe89",
+    "port": 8084,
+    "model": "Qwen3-VL-8B-Instruct-Q4_K_M",
+    # §2.1's line is ctx 4096, and the MEASURED 4936-5014 MiB footprint is at that
+    # context: the chat seats' 16384 would buy nothing an embedding request uses.
+    "ctx": 4096,
+}
+
+#: THE PLACEMENT (``seat-configs.md`` §4, MEASURED and landed 7c187ca): which Vulkan
+#: device each seat is served on. The split is VRAM-justified, not speed-justified --
+#: dmn 7437 + cen 5704 = 13141 MiB of the 9070's 16304, so the renderer (5953) and
+#: the embedder (4936) cannot fit beside them and move to the A770's 16288 MiB.
+#: The twin swaps WITH the waking dmn, so it stays on the dmn's card by construction.
+#: Every serve line NAMES its device even where the device is the one llama.cpp would
+#: enumerate first: placement is then in the argv the run logs, not in an assumption.
+DEVICES: dict[str, str] = {
+    "renderer": "Vulkan1",
+    "embedder": "Vulkan1",
+    "dmn": "Vulkan0",
+    "cen": "Vulkan0",
+    "dream": "Vulkan0",
+}
+
 #: What the helpers below resolve a seat name against: the waking roster PLUS the
-#: twin. ``describe_seats``/``bring_up`` keep reading ``PINS``, so nothing that
-#: checks the waking roster learns about a seat it does not serve.
-_PINS: dict[str, dict[str, Any]] = {**PINS, "dream": DREAM}
+#: twin and the embedder. ``describe_seats``/``bring_up`` keep reading ``PINS``, so
+#: nothing that checks the waking roster learns about a seat it does not serve.
+_PINS: dict[str, dict[str, Any]] = {**PINS, "dream": DREAM, "embedder": EMBEDDER}
 
 #: The per-seat extra flags. Everything else is the shared serve line.
 _EXTRA_ARGS: dict[str, tuple[str, ...]] = {
@@ -111,6 +156,11 @@ _EXTRA_ARGS: dict[str, tuple[str, ...]] = {
     # The CEN thinks, and an UNBOUNDED thought never terminates on a
     # translation ask -- see this module's docstring (MEASURED).
     "cen": ("--temp", "0.6", "--reasoning-budget", "512"),
+    # The embeddings mode IS the flag pair (MEASURED as a refusal without the first:
+    # HTTP 501, "This server does not support embeddings"), and ``last`` is REQUIRED
+    # because this GGUF declares no pooling type. No --temp: an embedding is not
+    # sampled.
+    "embedder": ("--embeddings", "--pooling", "last"),
 }
 
 CTX = 16384
@@ -173,9 +223,29 @@ class GpuLock:
                 self._fd = None
 
 
+def vram_path() -> Path | None:
+    """The amdgpu card's ``mem_info_vram_used``, or None when no amdgpu card is bound.
+
+    The driver is the only stable name here: the index moved under the rebuild
+    (MEASURED, ledger #1073), the driver did not.
+    """
+
+    for uevent in sorted(DRM_ROOT.glob("card*/device/uevent")):
+        try:
+            lines = uevent.read_text().splitlines()
+        except OSError:
+            continue
+        if "DRIVER=amdgpu" in lines:
+            return uevent.parent / "mem_info_vram_used"
+    return None
+
+
 def vram_mb() -> int:
+    path = vram_path()
+    if path is None:
+        return -1
     try:
-        return int(VRAM_USED.read_text().strip()) // 1048576
+        return int(path.read_text().strip()) // 1048576
     except OSError:
         return -1
 
@@ -209,8 +279,11 @@ def weights_present(seat: str) -> bool:
 
 def endpoint_of(seat: str) -> str:
     env = {"renderer": "AION_RENDER_ENDPOINT", "dmn": "AION_DMN_ENDPOINT",
-           "cen": "AION_CEN_ENDPOINT", "dream": "AION_DREAM_ENDPOINT"}[seat]
-    return (os.environ.get(env) or f"http://127.0.0.1:{_PINS[seat]['port']}").rstrip("/")
+           "cen": "AION_CEN_ENDPOINT", "dream": "AION_DREAM_ENDPOINT"}.get(seat)
+    # The embedder has no endpoint variable of its own: run 3's scope names its URL
+    # (AION_MC_EMBEDDER), and that URL is what the serve is bound to.
+    return ((env and os.environ.get(env)) or
+            f"http://127.0.0.1:{_PINS[seat]['port']}").rstrip("/")
 
 
 def health(base: str, timeout: float = 2.0) -> bool:
@@ -224,23 +297,33 @@ def health(base: str, timeout: float = 2.0) -> bool:
 
 
 def serve_argv(seat: str, port: int | None = None) -> list[str]:
-    """The measured serve command for one seat, as an argv list."""
+    """The measured serve command for one seat, as an argv list.
+
+    The placement flag is part of it for every seat: ``--device`` names the card
+    ``seat-configs.md`` §4 puts that seat on, so the serve line the run logs is the
+    placement rather than an assumption about what llama.cpp enumerates first.
+    """
 
     binary = resolve_llama_bin()
     if binary is None:
         raise SeatError("no llama-server (set AION_LLAMA_BIN or run "
                         "real/llamacpp/build-llamacpp.sh)")
+    pin = _PINS[seat]
     paths = weights_paths(seat)
     argv = [str(binary / "llama-server"), "-m", str(paths[0])]
     if seat in ("dmn", "dream"):
         # Both vision seats need their projector: the twin replays the day's IMAGES
         # (``DreamMaterial.image``), so a twin served without ``-mm`` would be a
-        # text-only dream wearing the multimodal model's name.
+        # text-only dream wearing the multimodal model's name. The embedder is the
+        # one seat that serves this GGUF WITHOUT it (§2.1).
         argv += ["-mm", str(paths[1])]
-    argv += ["-ngl", "99", "-c", str(CTX), "-fa", "on",
+    argv += ["-ngl", "99", "-c", str(pin.get("ctx", CTX)), "-fa", "on",
              "-ctk", "q8_0", "-ctv", "q8_0",
-             "--host", "127.0.0.1", "--port", str(port or _PINS[seat]["port"]),
-             "--jinja", "-np", "1"]
+             "--host", "127.0.0.1", "--port", str(port or pin["port"])]
+    if seat != "embedder":
+        # ``--jinja`` is the chat template's door; an embeddings serve has no template.
+        argv += ["--jinja"]
+    argv += ["-np", "1", "--device", DEVICES[seat]]
     argv += list(_EXTRA_ARGS[seat])
     return argv
 
@@ -353,6 +436,28 @@ def dream_port(endpoint: str) -> int:
     except ValueError as exc:
         raise SeatError(f"the dream arm's endpoint {endpoint} has no usable port: "
                         f"{exc}") from exc
+
+
+def embedder_port(endpoint: str) -> int:
+    """The port an embedder endpoint names, refusing one this box cannot serve.
+
+    The dream arm's own rule, one arm over: the run may serve the embedder only at a
+    URL on this box. A URL elsewhere is somebody else's serve -- then the preflight's
+    health check is the whole law -- and this box cannot start a process there.
+    """
+
+    parts = urllib.parse.urlsplit(endpoint.rstrip("/"))
+    if parts.hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise SeatError(
+            f"the embedder arm's endpoint {endpoint} is not this box, so the run "
+            f"cannot serve the embedder there: name a local URL "
+            f"(http://127.0.0.1:8084) and let the run bring the seat up, or run the "
+            f"embedding serve yourself and point AION_MC_EMBEDDER at it")
+    try:
+        return int(parts.port or 80)
+    except ValueError as exc:
+        raise SeatError(f"the embedder arm's endpoint {endpoint} has no usable "
+                        f"port: {exc}") from exc
 
 
 class SeatSwap:

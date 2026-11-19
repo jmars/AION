@@ -303,12 +303,26 @@ class Scope:
     def _check_embedder(self) -> None:
         if seats.health(self.embedder):        # type: ignore[arg-type]
             return
-        raise ScopeError(
-            f"{SCOPE_EMBEDDER}={self.embedder}: nothing answers there, and the "
-            f"embedder arm is FAIL-CLOSED -- the Judge would otherwise be fit on the "
-            f"hash stub while the run claimed real features. Serve the embeddings "
-            f"endpoint (llama-server with --pooling last, real/llamacpp/"
-            f"seat-configs.md), or unset {SCOPE_EMBEDDER} to run the hash tier")
+        # Nothing answers. Two doors, in the order that keeps the message honest: a
+        # URL that is not this box can only be somebody else's serve, so its absence
+        # is the whole finding; a URL on this box is what the run SERVES, so what it
+        # needs is the weights (the DMN's own GGUF, §2.1), not a running process.
+        try:
+            seats.embedder_port(self.embedder)  # type: ignore[arg-type]
+        except seats.SeatError as exc:
+            raise ScopeError(
+                f"{SCOPE_EMBEDDER}={self.embedder}: nothing answers there, and the "
+                f"embedder arm is FAIL-CLOSED -- the Judge would otherwise be fit on "
+                f"the hash stub while the run claimed real features. {exc}") from exc
+        if not seats.weights_present("embedder"):
+            missing = ", ".join(str(path) for path in seats.weights_paths("embedder")
+                                if not (path.is_file() and path.stat().st_size > 0))
+            raise ScopeError(
+                f"{SCOPE_EMBEDDER}={self.embedder}: nothing answers there AND the "
+                f"embedder's weights are absent ({missing} under {seats.MODELS}) -- the "
+                f"seat is the DMN's own GGUF served with --embeddings --pooling last, "
+                f"so the run cannot bring it up either. Fetch the weights, or unset "
+                f"{SCOPE_EMBEDDER} to run the hash tier")
 
     def _check_dream(self) -> None:
         if seats.health(self.dream):           # type: ignore[arg-type]
@@ -435,6 +449,41 @@ def build_real_judge(url: str, *, steps: int = 120) -> tuple[Any, Any, Any, dict
     }
 
 
+def serve_embedder(scope: Scope, servers: list[seats.Server],
+                   work_dir: Path) -> seats.Server | None:
+    """Serve the embedder seat at the scope's URL -- when the arm names THIS box.
+
+    WHY IT IS NOT IN ``bring_up``. The Judge is FIT on this seat's features, so the
+    seat has to answer before ``build_real_judge`` runs, and ``bring_up`` runs after
+    the Judge exists. The serve therefore happens first, inside the run's ONE GPU
+    lock hold (``main``), and the server stays resident for the whole run: the Judge
+    embeds live candidates with it, and M3's after-exposure ECE reads the space the
+    head was trained in.
+
+    A URL that is not this box is NOT an error here: it is somebody else's serve, and
+    the preflight's health check is the whole law for it (it already ran). Nothing is
+    brought up and nothing is claimed about it.
+    """
+
+    if not scope.embedder:
+        return None
+    try:
+        port = seats.embedder_port(scope.embedder)
+    except seats.SeatError:
+        measured(f"embedder arm: {scope.embedder} is not this box -- served "
+                 f"elsewhere, nothing brought up here")
+        return None
+    server = seats.Server("embedder", port, Path(work_dir) / "serve-embedder.log",
+                          endpoint=scope.embedder)
+    server.start()
+    servers.append(server)
+    measured(f"served embedder on :{server.port} "
+             f"({'reused an answering endpoint' if server.reused else 'spawned'}), "
+             f"VRAM {server.vram_loaded_mb} MiB")
+    line("  " + " ".join(server.argv or [f"(reused) {scope.embedder}"]))
+    return server
+
+
 def _closed_port() -> int:
     """A loopback port nothing is listening on (bind, read the number, close)."""
 
@@ -500,21 +549,58 @@ def scope_check() -> int:
     else:
         bad("the default image_period is not SimConfig's 0")
 
-    # (1) THE EMBEDDER ARM: flag set, endpoint down -> the endpoint is named.
+    # (1) THE EMBEDDER ARM, whose law now has two doors. A closed LOCAL URL is a
+    # SERVE -- ``serve_embedder`` brings the seat up under the run's own lock -- so
+    # its absence is not an error and what must hold is that the URL resolves to its
+    # port. A URL that is NOT this box is nobody's to serve but its owner's, so
+    # nothing answering there IS the error. Both halves are proved when the box
+    # allows: the weights half only bites where the DMN's GGUF is absent.
     port = _closed_port()
     embedder_url = f"http://127.0.0.1:{port}"
-    raised(Scope.from_env({SCOPE_EMBEDDER: embedder_url}),
-           names=[SCOPE_EMBEDDER, embedder_url],
-           claim="AION_MC_EMBEDDER set, endpoint down -> a typed error naming it")
+    try:
+        resolved = seats.embedder_port(embedder_url)
+    except seats.SeatError as exc:
+        bad(f"a loopback embedder URL must resolve to its own port: {exc}")
+    else:
+        if resolved != port:
+            bad(f"a loopback embedder URL resolved to {resolved}, not {port}")
+        else:
+            ok(f"a loopback embedder URL resolves to :{port} -- the run serves the "
+               f"seat there when the arm is armed")
+    if seats.weights_present("embedder"):
+        measured("the embedder's weights (the DMN's GGUF) are PRESENT on this box: a "
+                 "closed local URL is SERVED by the run, so the fail-closed half "
+                 "proved here is the endpoint's -- a URL that is not this box")
+        raised(Scope.from_env({SCOPE_EMBEDDER: f"http://example.invalid:{port}"}),
+               names=[SCOPE_EMBEDDER, "example.invalid"],
+               claim="AION_MC_EMBEDDER set, a URL that is not this box with nothing "
+                     "answering -> a typed error naming it")
+    else:
+        raised(Scope.from_env({SCOPE_EMBEDDER: embedder_url}),
+               names=[SCOPE_EMBEDDER, str(seats.weights_paths("embedder")[0])],
+               claim="AION_MC_EMBEDDER set, nothing answering + the seat's weights "
+                     "absent -> the missing weights named")
 
-    # (2) THE DREAM ARM: flag set, endpoint down AND the twin's weights absent ->
-    # both are named (the twin is never exercised here; the fail-closed check is).
+    # (2) THE DREAM ARM: the twin is never exercised here; the fail-closed check is.
+    # With the weights ABSENT both halves are named; with them PRESENT the endpoint
+    # half is what can still bite (a closed local endpoint is what the swap serves).
     dream_scope = Scope.from_env({SCOPE_DREAM: f"http://127.0.0.1:{_closed_port()}"})
     if seats.weights_present("dream"):
-        measured("the twin's weights are PRESENT on this box: the dream-arm check "
-                 "cannot prove the weights half offline, only the endpoint half")
-        raised(dream_scope, names=[SCOPE_DREAM],
-               claim="AION_MC_DREAM set, endpoint down -> a typed error naming it")
+        # The twin's weights are on disk, so a closed LOCAL endpoint is what the sleep
+        # swap SERVES -- not an error (the same law the embedder arm now follows). The
+        # half that still bites is an endpoint this box cannot serve.
+        measured("the twin's weights are PRESENT on this box: a closed local endpoint "
+                 "is what the swap serves, so the fail-closed half proved here is the "
+                 "endpoint's -- a twin endpoint this box cannot serve")
+        twin_port = _closed_port()
+        if seats.dream_port(f"http://127.0.0.1:{twin_port}") == twin_port:
+            ok(f"a loopback twin endpoint resolves to :{twin_port} -- the swap serves it")
+        else:
+            bad("a loopback twin endpoint did not resolve to its own port")
+        raised(Scope.from_env({SCOPE_DREAM: f"http://example.invalid:{twin_port}"}),
+               names=[SCOPE_DREAM, "example.invalid"],
+               claim="AION_MC_DREAM set, an endpoint this box cannot serve and nothing "
+                     "answering -> a typed error naming it")
     else:
         raised(dream_scope,
                names=[SCOPE_DREAM, str(seats.weights_paths("dream")[0])],
@@ -532,7 +618,9 @@ def scope_check() -> int:
 
     # (4) THE ORDER: with all three armed and all three missing, the EMBEDDER's
     # error is the one raised (the Judge is built before any session runs).
-    all_three = Scope.from_env({SCOPE_EMBEDDER: f"http://127.0.0.1:{_closed_port()}",
+    # A closed LOCAL embedder URL is a serve, not a miss, so the embedder's error is
+    # provoked the one way it always bites: a URL this box cannot serve.
+    all_three = Scope.from_env({SCOPE_EMBEDDER: f"http://example.invalid:{_closed_port()}",
                                 SCOPE_DREAM: f"http://127.0.0.1:{_closed_port()}",
                                 SCOPE_IMAGES: str(absent)})
     raised(all_three, names=[SCOPE_EMBEDDER],
@@ -652,6 +740,57 @@ def scope_check() -> int:
             ok(claim)
         else:
             bad(f"{claim} -- {needle!r} is gone from the call site")
+
+    # (8) THE PLACEMENT (``seat-configs.md`` §4) and the #1073 remedy, offline: every
+    # seat the run can serve names a device, the argv CARRIES it, the embedder is not
+    # a waking pin, and the VRAM counter is found by DRIVER rather than by index.
+    unmapped = [seat for seat in seats._PINS if seat not in seats.DEVICES]
+    if unmapped:
+        bad(f"no device mapped for {unmapped}")
+    else:
+        ok(f"every serveable seat names its card: {seats.DEVICES}")
+    if "embedder" in seats.PINS:
+        bad("the embedder pin is in PINS -- every run would then require its weights")
+    else:
+        ok("the embedder is NOT in the waking roster: served only when armed")
+    resolved_vram = seats.vram_path()
+    if resolved_vram is None:
+        measured("no amdgpu card is bound on this box: the VRAM helper answers -1")
+    else:
+        uevent = resolved_vram.parent / "uevent"
+        try:
+            driver = "DRIVER=amdgpu" in uevent.read_text().splitlines()
+        except OSError:
+            driver = False
+        if driver:
+            ok(f"the VRAM counter is found by DRIVER, not by index: {resolved_vram}")
+        else:
+            bad(f"the VRAM path {resolved_vram} is not the amdgpu card's")
+    with tempfile.TemporaryDirectory(prefix="aion-llama-") as bin_dir:
+        (Path(bin_dir) / "llama-server").write_text("")
+        before_bin = os.environ.get("AION_LLAMA_BIN")
+        os.environ["AION_LLAMA_BIN"] = bin_dir
+        try:
+            for seat, device in seats.DEVICES.items():
+                argv = seats.serve_argv(seat)
+                if "--device" not in argv or argv[argv.index("--device") + 1] != device:
+                    bad(f"seat {seat}: the argv does not name {device}: "
+                        f"{' '.join(argv)}")
+                else:
+                    ok(f"seat {seat} -> --device {device}")
+            embedder_argv = seats.serve_argv("embedder")
+            if ("--embeddings" not in embedder_argv or "--pooling" not in embedder_argv
+                    or "-mm" in embedder_argv):
+                bad(f"the embedder's serve line is not §2.1's: "
+                    f"{' '.join(embedder_argv)}")
+            else:
+                ok("the embedder serves --embeddings --pooling last and NO -mm "
+                   "(the projector is text-tower waste)")
+        finally:
+            if before_bin is None:
+                os.environ.pop("AION_LLAMA_BIN", None)
+            else:
+                os.environ["AION_LLAMA_BIN"] = before_bin
 
     print()
     if failures:
@@ -1361,8 +1500,18 @@ def bring_up(run: Run, servers: list[seats.Server]) -> dict[str, Any]:
                  f"DMN at every sleep boundary (weights "
                  f"{'present' if seats.weights_present('dream') else 'ABSENT'}, "
                  f"{run.swap.as_dict()['weights'][0]})")
+    if run.scope.embedder:
+        # Served BEFORE the Judge was fit (``serve_embedder``, under this same lock
+        # hold): its features are the space the head was trained in, so it answers
+        # from the first embedding request rather than from bring-up.
+        resident = any(server.seat == "embedder" for server in servers)
+        measured(f"embedder arm ARMED: {run.scope.embedder} "
+                 f"({'served by this run' if resident else 'an external serve'})")
     return {"seats": info, "vram_mib": vram,
             "scope": run.scope.as_dict(),
+            # THE PLACEMENT AS PROVENANCE (pre-registration-3 §0: which placement
+            # served is recorded, nothing more), and the same map is in every argv.
+            "placement": dict(seats.DEVICES),
             "servers": [{"seat": server.seat, "port": server.port,
                          "reused": server.reused, "argv": server.argv}
                         for server in servers]}
@@ -2493,44 +2642,8 @@ def main(argv: Sequence[str] | None = None) -> int:
               f"(see real/llamacpp/seat-configs.md for the URLs)")
         return 0
 
-    scope_info: dict[str, Any] = {}
-    if scope.embedder:
-        # THE EMBEDDER ARM: the Judge FIT on the DMN's own 4096-d features (never a
-        # projection), so the calibration the run reports is about the feature
-        # function the live seat actually produces.
-        judge, corpus, parts, scope_info = build_real_judge(scope.embedder, steps=120)
-        measured(f"judge (REAL features, {scope_info['feature_dim']}-d from "
-                 f"{scope_info['endpoint']}): Venn-Abers ECE "
-                 f"{scope_info['va_ece']:.4f}, temperature {scope_info['temperature_ece']:.4f} "
-                 f"on held-out {scope_info['rows']} rows")
-    else:
-        corpus = load_corpus()
-        parts = split(len(corpus), seed=0)
-        bundle = build_judge(seed=0, steps=120)
-        judge = bundle.judge
-        measured(f"judge (CPU, unchanged from the CPU tier): Venn-Abers ECE "
-                 f"{bundle.va.ece_mean:.4f} on held-out {len(corpus)} rows")
-
-    run = Run(out_dir=out_dir, judge=judge, curriculum=Curriculum(), corpus=corpus,
-              parts=parts, guard=CoreGuard(), fuse=seats.SeatFuse(),
-              work_dir=work_dir, dumps_dir=out_dir / "dumps",
-              renderer=LiveRenderer(endpoint=None), scope=scope)
-    if args.diagnostic:
-        run.stops = _NoStops()
-        print("  DIAGNOSTIC MODE: the stop conditions are DISABLED and no band is "
-              "claimed. This is not the pre-registered run.")
-    run.results = {
-        "protocol": PROTOCOL,
-        "phase": "starting",
-        "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)),
-        # RUN 3's scope, as run: which arms were armed and (for the embedder) what
-        # the Judge was fit on. An unarmed scope is recorded too -- "no arm" is a
-        # fact about the run a reader is owed, not an absence.
-        "scope": {**scope.as_dict(), "judge": scope_info},
-    }
-    run.write_results()
-
     servers: list[seats.Server] = []
+    scope_info: dict[str, Any] = {}
     m1: dict[str, Any] | None = None
     m3: dict[str, Any] | None = None
     g1: dict[str, Any] | None = None
@@ -2538,9 +2651,55 @@ def main(argv: Sequence[str] | None = None) -> int:
     ladder_rows: list[dict[str, Any]] = []
     smoke_payload: dict[str, Any] | None = None
     exit_code = 0
+    run: Run | None = None
     try:
         with seats.GpuLock() as lock:
             measured(f"GPU lock held: {seats.GPU_LOCK} (waited {lock.waited_s:.1f}s)")
+            # THE EMBEDDER ARM COMES FIRST, AND UNDER THIS LOCK. The Judge is FIT on
+            # this seat's features, so the seat must answer before build_real_judge
+            # runs -- and fitting 6000 rows through it is a GPU load like any other,
+            # so it is not done outside the lock either. The serve stays resident for
+            # the whole run: score_payload embeds live candidates with it.
+            serve_embedder(scope, servers, work_dir)
+            if scope.embedder:
+                # THE EMBEDDER ARM: the Judge FIT on the DMN's own 4096-d features
+                # (never a projection), so the calibration the run reports is about the
+                # feature function the live seat actually produces.
+                judge, corpus, parts, scope_info = build_real_judge(scope.embedder,
+                                                                    steps=120)
+                measured(f"judge (REAL features, {scope_info['feature_dim']}-d from "
+                         f"{scope_info['endpoint']}): Venn-Abers ECE "
+                         f"{scope_info['va_ece']:.4f}, temperature "
+                         f"{scope_info['temperature_ece']:.4f} "
+                         f"on held-out {scope_info['rows']} rows")
+            else:
+                corpus = load_corpus()
+                parts = split(len(corpus), seed=0)
+                bundle = build_judge(seed=0, steps=120)
+                judge = bundle.judge
+                measured(f"judge (CPU, unchanged from the CPU tier): Venn-Abers ECE "
+                         f"{bundle.va.ece_mean:.4f} on held-out {len(corpus)} rows")
+
+            run = Run(out_dir=out_dir, judge=judge, curriculum=Curriculum(),
+                      corpus=corpus, parts=parts, guard=CoreGuard(),
+                      fuse=seats.SeatFuse(), work_dir=work_dir,
+                      dumps_dir=out_dir / "dumps",
+                      renderer=LiveRenderer(endpoint=None), scope=scope)
+            if args.diagnostic:
+                run.stops = _NoStops()
+                print("  DIAGNOSTIC MODE: the stop conditions are DISABLED and no band "
+                      "is claimed. This is not the pre-registered run.")
+            run.results = {
+                "protocol": PROTOCOL,
+                "phase": "starting",
+                "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(started)),
+                # RUN 3's scope, as run: which arms were armed and (for the embedder)
+                # what the Judge was fit on. An unarmed scope is recorded too -- "no
+                # arm" is a fact about the run a reader is owed, not an absence.
+                "scope": {**scope.as_dict(), "judge": scope_info},
+            }
+            run.write_results()
+
             bring_up_info = bring_up(run, servers)
             run.results["bring_up"] = bring_up_info
             ece_before = train_judge.measure_ece(judge, corpus, parts)["mean"]
@@ -2591,27 +2750,34 @@ def main(argv: Sequence[str] | None = None) -> int:
     finally:
         for server in servers:
             server.stop()
-        run.results = collect(run, m1=m1, m3=m3, ladder_rows=ladder_rows, g1=g1,
-                              render=render, started=started,
-                              smoke_payload=smoke_payload,
-                              diagnostic=args.diagnostic)
-        # collect() builds the results file fresh, so the scope rides back in here.
-        run.results["scope"] = {**scope.as_dict(), "judge": scope_info}
-        run.results["failures"] = list(FAILURES)
-        run.write_results()
-        path = write_report(out_dir, run.results)
-        head("collected")
-        measured(f"results: {out_dir / 'results.json'}")
-        measured(f"report : {path}")
-        for name, entry in run.results["metrics"].items():
-            measured(f"{name}: {entry['status'].upper()} (band {entry.get('band')})")
-        if run.stopped:
-            measured(f"STOPPED at condition ({run.stopped['condition']}): "
-                     f"{run.stopped.get('detail')} -> {run.stopped.get('dump')}")
-        if FAILURES:
-            print(f"  FAILURES: {FAILURES}", file=sys.stderr)
-            exit_code = 1
+        # A failure before the Run exists (the embedder's own fit, say) leaves nothing
+        # to collect: the failures list is the whole report, and it still exits red.
+        if run is not None:
+            run.results = collect(run, m1=m1, m3=m3, ladder_rows=ladder_rows, g1=g1,
+                                  render=render, started=started,
+                                  smoke_payload=smoke_payload,
+                                  diagnostic=args.diagnostic)
+            # collect() builds the results file fresh, so the scope rides back in here.
+            run.results["scope"] = {**scope.as_dict(), "judge": scope_info}
+            run.results["failures"] = list(FAILURES)
+            run.write_results()
+            path = write_report(out_dir, run.results)
+            head("collected")
+            measured(f"results: {out_dir / 'results.json'}")
+            measured(f"report : {path}")
+            for name, entry in run.results["metrics"].items():
+                measured(f"{name}: {entry['status'].upper()} (band {entry.get('band')})")
+            if run.stopped:
+                measured(f"STOPPED at condition ({run.stopped['condition']}): "
+                         f"{run.stopped.get('detail')} -> {run.stopped.get('dump')}")
+            if FAILURES:
+                print(f"  FAILURES: {FAILURES}", file=sys.stderr)
+                exit_code = 1
 
+    if run is None:
+        print(f"  FAILURES: {FAILURES}", file=sys.stderr)
+        print("RUN: FAIL")
+        return 1
     print("RUN: PASS" if exit_code == 0 else "RUN: FAIL")
     return exit_code
 
