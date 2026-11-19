@@ -16,6 +16,7 @@ Every test is CPU-tier, seeded, and spends no network and no model turn.
 from __future__ import annotations
 
 import asyncio
+import tempfile
 
 import numpy as np
 import pytest
@@ -269,6 +270,77 @@ def test_a_feed_blend_does_not_bump_the_global_epoch_clock(tmp_path):
     assert clock.epoch == before, "the persisted clock must not move for a blend"
     assert store.get("s0").epoch > 0
     assert book.slot_epoch("s0") == store.get("s0").epoch
+
+
+def test_a_blend_cannot_outrank_the_clock_s_tables(tmp_path):
+    """A table is stamped in the units ``decide`` compares it against.
+
+    A feed blend is a WRITE with no clock bump (the decision above), so it raises
+    ``write_epoch`` past a clock that only assertions move. The goal's epoch must
+    therefore be the WRITE epoch: stamped with the clock's, the table can never
+    catch up and every repeat is refused for the rest of the session. MEASURED on
+    run 3 (all nine sessions slept at epoch 0 -- nothing was ever asserted): L0
+    33/43 with an empty store, then L1 1/42 and L2-L4 zero.
+    """
+
+    from aion.cen.epoch import EpochBook, EpochClock
+
+    clock = EpochClock(tmp_path)
+    book = EpochBook(clock)
+    store = _store("the channels carry typed envelopes")
+    feed = make_feed(store, k=1)
+    goal = "permitted(guard_spec, mem)"
+    context = "the channels carry typed envelopes\n" + goal
+
+    # The live tier's condition: nothing is ever asserted, so the clock stays 0.
+    book.note_table(goal, book.write_epoch)
+    assert not book.decide(goal).needed, "tabled with no write since: serveable"
+
+    assert feed.reconsolidate(feed.retrieve(context), context, 1, book=book)[0].accepted
+    assert book.write_epoch > clock.epoch == 0, (
+        "a blend is a write ABOVE the clock -- the unmoored slot epoch")
+
+    first = book.decide(goal)
+    assert first.needed, "the first repeat after a write is a real MISS"
+    assert "newest write is" in first.reason
+    book.note_table(goal, book.write_epoch)
+    assert not book.decide(goal).needed, "re-tabled after the write: the next ask HITS"
+
+    # Teeth: the rule this replaced (the clock's epoch) cannot recover, because
+    # nothing on this tier ever moves the clock.
+    book.note_table(goal, clock.epoch)
+    assert book.decide(goal).needed, "stamped with the clock, the table is stale for ever"
+
+
+def test_a_slot_epoch_above_the_clock_does_not_kill_the_table(tmp_path):
+    """The same defect, injected at the world's own seam.
+
+    ``note_slot`` is how the feed raises ``write_epoch`` without a bump, so a
+    slot epoch above the clock IS the live tier's state. If the world stamped its
+    tables with the clock, no goal could ever be served again here; the world's
+    rule must survive it.
+    """
+
+    with tempfile.TemporaryDirectory(prefix="aion-feed-table-") as directory:
+        with World(SimConfig(ticks=48, level=2), state_dir=directory,
+                   curriculum=Curriculum()) as world:
+            world.curriculum.ingest(world.store, level=2, epoch=0)
+            # The live tier's measured condition: a reconsolidated slot whose
+            # epoch is above every clock value this session will reach (the CPU
+            # tier's clock measures ~30 over 160 ticks).
+            world.book.note_slot("ghost", 99)
+            report = asyncio.run(world.wake(48))
+            tables = {goal: world.book.table_epoch(goal)
+                      for goal in {row["goal"] for row in world.day if row["goal"]}}
+            writes = int(world.book.write_epoch)
+
+    assert report.queries > 0
+    assert report.table_hits > 0, (
+        f"a slot epoch above the clock must not end the cache "
+        f"({report.table_hits}/{report.queries})")
+    assert all(epoch == writes for epoch in tables.values()), (
+        "every table is stamped with the write epoch it was computed against")
+    assert report.stale_serves == 0
 
 
 # --------------------------------------------------------------------------- #

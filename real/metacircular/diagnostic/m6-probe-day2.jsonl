@@ -1,0 +1,103 @@
+{"goal": "denied(self_weights, effector)", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 0, "clock": 0, "slot_epoch_max": 0, "slots": 0}
+{"goal": "denied(self_weights, effector)", "already": true, "needed": true, "reason": "tabled at epoch 0, newest write is 1", "goal_epoch": 0, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 1}
+{"goal": "denied(self_weights, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 2}
+{"goal": "denied(self_weights, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 3}
+{"goal": "denied(self_weights, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 3}
+{"goal": "denied(self_weights, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 3}
+{"goal": "denied(self_weights, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 4}
+{"goal": "denied(self_weights, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 5}
+{"goal": "denied(self_weights, prolog)", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 6}
+{"goal": "denied(self_weights, prolog)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 6}
+{"goal": "denied(self_weights, prolog)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 7}
+{"goal": "denied(self_weights, prolog)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 8}
+{"goal": "denied(self_weights, prolog)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 9}
+{"goal": "denied(self_weights, prolog)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 10}
+{"goal": "denied(self_weights, prolog)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 10}
+{"goal": "permitted(ode_params, render)", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 10}
+{"goal": "permitted(ode_params, render)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 10}
+{"goal": "permitted(ode_params, render)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 10}
+{"goal": "permitted(ode_params, render)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 10}
+{"goal": "permitted(ode_params, render)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 10}
+{"goal": "guard_reach(cand_3, dmn)", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 2, "clock": 2, "slot_epoch_max": 1, "slots": 10}
+{"goal": "guard_reach(cand_3, dmn)", "already": true, "needed": true, "reason": "tabled at epoch 2, newest write is 4", "goal_epoch": 2, "write_epoch": 4, "clock": 4, "slot_epoch_max": 2, "slots": 11}
+{"goal": "implies(cand_2, render)", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 4, "clock": 4, "slot_epoch_max": 2, "slots": 17}
+{"goal": "implies(cand_2, render)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 2, "slots": 17}
+{"goal": "implies(cand_2, render)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 2, "slots": 17}
+{"goal": "member(X, [x, y, z])", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 4, "clock": 4, "slot_epoch_max": 2, "slots": 17}
+{"goal": "member(X, [x, y, z])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 2, "slots": 17}
+{"goal": "member(X, [x, y, z])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 2, "slots": 18}
+{"goal": "member(X, [x, y, z])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 2, "slots": 19}
+{"goal": "member(X, [x, y, z])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "member(X, [x, y, z])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "member(X, [x, y, z])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "member(X, [x, y, z])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "member(rust, [rust, go, python])", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "member(rust, [rust, go, python])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "member(rust, [rust, go, python])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "member(rust, [rust, go, python])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "member(rust, [rust, go, python])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "member(rust, [rust, go, python])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "member(rust, [rust, go, python])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "N is 0+1", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "N is 0+1", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "N is 0+1", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "N is 0+1", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "N is 0+1", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "N is 0+1", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "N is 0+1", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "denied(external, dmn)", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "denied(external, dmn)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "denied(external, dmn)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "denied(external, dmn)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "denied(invariant, ode)", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "denied(invariant, ode)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "denied(invariant, ode)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "denied(invariant, ode)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "denied(invariant, ode)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 19}
+{"goal": "denied(invariant, ode)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 20}
+{"goal": "denied(invariant, ode)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 20}
+{"goal": "permitted(invariant, cen)", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 20}
+{"goal": "permitted(invariant, cen)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 20}
+{"goal": "permitted(invariant, cen)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 4, "write_epoch": 4, "clock": 4, "slot_epoch_max": 3, "slots": 20}
+{"goal": "guard_reach(cand_1, effector)", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 6, "clock": 6, "slot_epoch_max": 3, "slots": 20}
+{"goal": "guard_reach(cand_1, effector)", "already": true, "needed": true, "reason": "tabled at epoch 6, newest write is 8", "goal_epoch": 6, "write_epoch": 8, "clock": 8, "slot_epoch_max": 3, "slots": 20}
+{"goal": "guard_reach(cand_1, effector)", "already": true, "needed": true, "reason": "tabled at epoch 8, newest write is 10", "goal_epoch": 8, "write_epoch": 10, "clock": 10, "slot_epoch_max": 3, "slots": 20}
+{"goal": "guard_reach(cand_1, effector)", "already": true, "needed": true, "reason": "tabled at epoch 10, newest write is 12", "goal_epoch": 10, "write_epoch": 12, "clock": 12, "slot_epoch_max": 3, "slots": 20}
+{"goal": "guard_reach(cand_1, effector)", "already": true, "needed": true, "reason": "tabled at epoch 12, newest write is 14", "goal_epoch": 12, "write_epoch": 14, "clock": 14, "slot_epoch_max": 3, "slots": 20}
+{"goal": "guard_reach(cand_1, effector)", "already": true, "needed": true, "reason": "tabled at epoch 14, newest write is 16", "goal_epoch": 14, "write_epoch": 16, "clock": 16, "slot_epoch_max": 3, "slots": 20}
+{"goal": "guard_reach(cand_1, effector)", "already": true, "needed": true, "reason": "tabled at epoch 16, newest write is 18", "goal_epoch": 16, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "implies(cand_2, render)", "already": true, "needed": true, "reason": "tabled at epoch 4, newest write is 18", "goal_epoch": 4, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "implies(cand_2, render)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "implies(cand_2, render)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "implies(cand_2, render)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "implies(cand_2, render)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "implies(cand_2, render)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "implies(cand_2, render)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "implies(cand_2, render)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "member(X, [x, y, z])", "already": true, "needed": true, "reason": "tabled at epoch 4, newest write is 18", "goal_epoch": 4, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "member(X, [x, y, z])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "member(X, [x, y, z])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "member(X, [x, y, z])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "member(X, [x, y, z])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "member(rust, [rust, go, python])", "already": true, "needed": true, "reason": "tabled at epoch 4, newest write is 18", "goal_epoch": 4, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "member(rust, [rust, go, python])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "member(rust, [rust, go, python])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "member(rust, [rust, go, python])", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "append([c, d], [d, e], L)", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "append([c, d], [d, e], L)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "N is 1+2", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "N is 1+2", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "N is 1+2", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "N is 1+2", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "N is 1+2", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "N is 1+2", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "N is 1+2", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "N is 1+2", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "denied(derived, effector)", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "denied(derived, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "denied(derived, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "denied(derived, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "denied(derived, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "denied(derived, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "denied(derived, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 18, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}
+{"goal": "denied(derived, prolog)", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 18, "clock": 18, "slot_epoch_max": 3, "slots": 20}

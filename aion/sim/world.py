@@ -1445,7 +1445,23 @@ class World:
             if already and not decision.needed:
                 table_hit = True
             stale = bool(already and decision.needed and table_hit)
-            self.book.note_table(goal, self.clock.epoch)
+            # The goal's epoch is stamped in the units ``decide`` COMPARES it
+            # against, which is the write epoch and not the clock. The two are
+            # equal whenever every write is a clock bump, and they diverge the
+            # moment one is not: a feed reconsolidation is a write with no bump
+            # (dmn/feed.py's decision -- a bump per blend would stale every table
+            # on every tick), so it raises ``write_epoch`` past a clock that only
+            # assertions move. MEASURED (run 3, all nine sessions: epoch_before 0
+            # at every sleep -- the live CEN's translations carried no
+            # assumptions, so nothing was ever asserted): a goal tabled at the
+            # clock's 0 was compared against a blend's 1, so ``decide`` answered
+            # "tabled at epoch 0, newest write is 1" for EVERY repeat for the
+            # rest of the session -- L0 33/43 (its store was empty, so nothing
+            # blended) then L1 1/42, L2-L4 zero. Stamping the goal with the write
+            # epoch costs the first repeat after a write (a real miss: something
+            # did change) and lets the next one hit, which is the cache's whole
+            # contract.
+            self.book.note_table(goal, self.book.write_epoch)
         if reduction.result is not None and reduction.result.invalidated:
             self.purges += 1
         inferences = int(reduction.result.inferences) if reduction.result is not None else 0

@@ -1,0 +1,12 @@
+{"goal": "denied(self_weights, effector)", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 0, "clock": 0, "slot_epoch_max": 0, "slots": 0}
+{"goal": "denied(self_weights, effector)", "already": true, "needed": true, "reason": "tabled at epoch 0, newest write is 1", "goal_epoch": 0, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 1}
+{"goal": "denied(self_weights, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 2}
+{"goal": "denied(self_weights, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 3}
+{"goal": "denied(self_weights, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 3}
+{"goal": "denied(self_weights, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 3}
+{"goal": "denied(self_weights, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 4}
+{"goal": "denied(self_weights, effector)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 5}
+{"goal": "denied(self_weights, prolog)", "already": false, "needed": true, "reason": "never tabled", "goal_epoch": null, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 6}
+{"goal": "denied(self_weights, prolog)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 6}
+{"goal": "denied(self_weights, prolog)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 7}
+{"goal": "denied(self_weights, prolog)", "already": true, "needed": false, "reason": "fresh", "goal_epoch": 1, "write_epoch": 1, "clock": 0, "slot_epoch_max": 1, "slots": 8}

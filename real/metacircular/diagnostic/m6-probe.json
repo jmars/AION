@@ -1,0 +1,134 @@
+{
+ "dream": false,
+ "level": 2,
+ "day_ticks": 160,
+ "sessions": {
+  "day1": {
+   "queries": 103,
+   "distinct_goals": 16,
+   "repeated_asks": 87,
+   "hits": 76,
+   "hit_rate": 0.7379,
+   "stale_by_book": 11,
+   "report_hits": 76,
+   "report_hit_rate": 0.7379,
+   "first_blend_tick": 0,
+   "blends": 58,
+   "slot_epoch_max_end": 3,
+   "clock_end": 31,
+   "write_epoch_end": 30,
+   "feed": {
+    "retrievals": 160,
+    "hits": 640,
+    "blends_accepted": 58,
+    "blends_rate_limited": 195,
+    "blends_snr_rejected": 387
+   },
+   "feed_before": {
+    "retrievals": 0,
+    "hits": 0,
+    "empty": 0,
+    "blends_accepted": 0,
+    "blends_rate_limited": 0,
+    "blends_snr_rejected": 0,
+    "diversity_sum": 0.0,
+    "diversity_n": 0,
+    "snr_sum": 0.0
+   },
+   "dream": null,
+   "promoted": 5
+  },
+  "day2": {
+   "queries": 103,
+   "distinct_goals": 16,
+   "repeated_asks": 87,
+   "hits": 76,
+   "hit_rate": 0.7379,
+   "stale_by_book": 11,
+   "report_hits": 76,
+   "report_hit_rate": 0.7379,
+   "first_blend_tick": 0,
+   "blends": 58,
+   "slot_epoch_max_end": 3,
+   "clock_end": 31,
+   "write_epoch_end": 30,
+   "feed": {
+    "retrievals": 160,
+    "hits": 640,
+    "blends_accepted": 58,
+    "blends_rate_limited": 195,
+    "blends_snr_rejected": 387
+   },
+   "feed_before": {
+    "retrievals": 0,
+    "hits": 0,
+    "empty": 0,
+    "blends_accepted": 0,
+    "blends_rate_limited": 0,
+    "blends_snr_rejected": 0,
+    "diversity_sum": 0.0,
+    "diversity_n": 0,
+    "snr_sum": 0.0
+   },
+   "dream": null,
+   "promoted": 5
+  }
+ },
+ "keys": {
+  "slots_before": 29,
+  "slots_after": 29,
+  "promoted_in_store_before": 0,
+  "promoted_in_store_after": 0,
+  "dream_promoted_rules": 0,
+  "keys_compared": 29,
+  "keys_moved": 0,
+  "min_key_cosine": 1.0,
+  "mean_key_cosine": 1.0,
+  "worst_movers": {},
+  "waking_blend_ticks": 10
+ },
+ "book": {
+  "old_rule_clock_epoch": {
+   "stamp": "clock",
+   "clock": 0,
+   "write_epoch_after_blends": 3,
+   "slot_epoch": 3,
+   "blends_accepted": 1,
+   "asks": {
+    "1_first": false,
+    "2_repeat": true,
+    "3_after_blend": false,
+    "4_next": false,
+    "5_after_40_more_ticks": false
+   },
+   "hits": 0,
+   "decision_after_forty_ticks": {
+    "needed": true,
+    "reason": "tabled at epoch 0, newest write is 3",
+    "goal_epoch": 0,
+    "write_epoch": 3
+   }
+  },
+  "new_rule_write_epoch": {
+   "stamp": "write",
+   "clock": 0,
+   "write_epoch_after_blends": 3,
+   "slot_epoch": 3,
+   "blends_accepted": 1,
+   "asks": {
+    "1_first": false,
+    "2_repeat": true,
+    "3_after_blend": false,
+    "4_next": true,
+    "5_after_40_more_ticks": false
+   },
+   "hits": 0,
+   "decision_after_forty_ticks": {
+    "needed": false,
+    "reason": "fresh",
+    "goal_epoch": 3,
+    "write_epoch": 3
+   }
+  }
+ }
+}
