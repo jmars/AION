@@ -23,6 +23,7 @@ from aion.interface.thalamus import (
     DRAIN_SPAN,
     Event,
     EventClass,
+    QUIET_HALF_LIFE,
     Thalamus,
     ThalamusError,
     VITAL_ENV,
@@ -101,6 +102,126 @@ def test_shorten_tau_is_a_bounded_request_or_nothing():
     # monotone: a more salient event never asks for a longer cadence
     asks = [shorten_tau_to(value / 20) for value in range(10, 21)]
     assert all(asks[index] >= asks[index + 1] for index in range(len(asks) - 1))
+
+
+# --------------------------------------------------------------------------- #
+# the low-alertness law: rest is the origin and the attractor
+# --------------------------------------------------------------------------- #
+
+
+def test_a_session_begins_at_rest_and_a_quiet_stretch_leaves_it_there():
+    """REST IS THE ORIGIN: an empty queue is the world saying nothing.
+
+    ``|h|`` is held FIXED at a value whose reading buys the deepest drain, so the
+    relay is looking at a state that WOULD say "attend" -- and it starts at rest and
+    stays there, because nothing ever crossed. That is the firehose fix: MEASURED
+    on the real loop before the ease landed (ledger #1100), 40 quiet ticks read
+    arousal 0.0613 -> 0.7562 with the queue empty on every one of them, i.e. arousal
+    was a function of the loop's own stream and never of the world.
+    """
+
+    state = 2.0
+    raw = arousal_of(state)
+    assert drain_budget(raw) == 3, f"|h| 2.0 reads {raw:.4f}, whose drain is not 3"
+
+    thalamus = Thalamus()
+    assert thalamus.arousal == 0.0, "the relay did not begin at rest"
+
+    async def quiet(ticks: int) -> list[float]:
+        readings: list[float] = []
+        for tick in range(ticks):
+            assert await thalamus.pump(tick, epoch=0) is None, "a quiet tick crossed something"
+            readings.append(thalamus.read_arousal(state))
+        return readings
+
+    readings = asyncio.run(quiet(2 * QUIET_HALF_LIFE))
+    assert thalamus.quiet == 2 * QUIET_HALF_LIFE
+    assert thalamus.arousal_raw == pytest.approx(raw), "the ODE's own reading was not kept"
+    assert all(reading == 0.0 for reading in readings), (
+        f"a quiet stretch from birth raised the alertness: {sorted(set(readings))}")
+    assert thalamus.drain_depth() == 1, (
+        f"the drain did not sit at its floor: {thalamus.drain_depth()} at arousal "
+        f"{thalamus.arousal:.4f}")
+    assert drain_budget(thalamus.arousal_raw) == 3
+
+
+def test_a_crossing_wakes_the_relay_and_a_quiet_stretch_halves_it_back_to_rest():
+    """A CROSSING WAKES IT -- the wake is the ODE's own reading, no second pathway --
+    and then the alertness halves every ``QUIET_HALF_LIFE`` ticks on the way back to
+    rest, which is the ATTRACTOR. Measured: it dips no faster than the regulator's
+    own state forgets (33-35 ticks to half), because 28 is that anchor's linear form.
+    """
+
+    state = 2.0
+    raw = arousal_of(state)
+    thalamus = Thalamus()
+
+    async def wake() -> float:
+        thalamus.submit(_event(1, cls=EventClass.ALARM))
+        crossing = await thalamus.pump(0, epoch=0)
+        assert crossing is not None and crossing.drain == 1, (
+            "the idle relay did not cross at the depth in force: it drained "
+            f"{None if crossing is None else crossing.drain} event(s)")
+        assert thalamus.quiet == 0
+        return thalamus.read_arousal(state)
+
+    awake = asyncio.run(wake())
+    assert awake == pytest.approx(raw), (
+        f"the wake is {awake:.4f}, not the ODE's own reading {raw:.4f}")
+    assert thalamus.drain_depth() == 3
+
+    async def quiet(ticks: int) -> list[float]:
+        readings: list[float] = []
+        for tick in range(1, ticks + 1):
+            assert await thalamus.pump(tick, epoch=0) is None
+            readings.append(thalamus.read_arousal(state))
+        return readings
+
+    readings = asyncio.run(quiet(3 * QUIET_HALF_LIFE))
+    assert readings[QUIET_HALF_LIFE - 1] == pytest.approx(raw * 0.5)
+    assert readings[2 * QUIET_HALF_LIFE - 1] == pytest.approx(raw * 0.25)
+    assert readings[-1] == pytest.approx(raw * 0.125)
+    assert all(readings[index] > readings[index + 1] for index in range(len(readings) - 1)), (
+        "the ease toward rest was not monotone")
+    assert thalamus.drain_depth() == 1, "the settled alertness did not reach the drain floor"
+
+
+def test_the_decay_is_a_tick_count_and_never_a_clock():
+    """Only the quiet COUNT moves the alertness: same history, same number."""
+
+    state = 2.0
+    raw = arousal_of(state)
+
+    def after(quiet_ticks: int) -> tuple[float, float]:
+        """One call per tick -- the world's own cadence, so one step per quiet tick."""
+
+        thalamus = Thalamus()
+        thalamus.submit(_event(1, cls=EventClass.ALARM))
+        asyncio.run(thalamus.pump(0, epoch=0))
+        reading = thalamus.read_arousal(state)
+
+        async def quiet() -> None:
+            nonlocal reading
+            for tick in range(1, quiet_ticks + 1):
+                await thalamus.pump(tick, epoch=0)
+                reading = thalamus.read_arousal(state)
+
+        asyncio.run(quiet())
+        return reading, thalamus.arousal_raw
+
+    for count in (0, 1, 7, QUIET_HALF_LIFE, 3 * QUIET_HALF_LIFE, 200):
+        first, first_raw = after(count)
+        second, second_raw = after(count)
+        assert first == second and first_raw == second_raw, (
+            f"two runs of the same {count}-tick quiet stretch disagreed")
+        assert first == pytest.approx(raw * 0.5 ** (count / QUIET_HALF_LIFE))
+
+    # The ODE resetting its state (the sleep boundary hands |h| = 0) is rest, at any
+    # age of quiet: a sleeping system is not aroused by yesterday's trajectory.
+    thalamus = Thalamus()
+    thalamus.quiet = QUIET_HALF_LIFE
+    thalamus.arousal = raw
+    assert thalamus.read_arousal(0.0) == 0.0, "a reset state still read as aroused"
 
 
 # --------------------------------------------------------------------------- #
@@ -674,3 +795,59 @@ def test_a_world_with_a_learned_scorer_still_holds_the_topology_and_zero_residue
     envelopes, ticks, residue = asyncio.run(run())
     assert envelopes == ticks == 8  # one envelope per tick, burst or not
     assert residue == 0
+
+
+def test_a_quiet_session_keeps_the_relay_at_rest_and_a_crossing_wakes_it():
+    """The law on the REAL world: sixty ticks with nothing to hear.
+
+    MEASURED (this world, CPU tier): the world's own rotation line feeds the ODE
+    every tick, so ``|h|`` climbs whether or not anything was heard -- 60 quiet
+    ticks leave the ODE's own reading at 0.833, whose drain is 3. The relay's queue
+    was empty on every one of them, so the alertness stays at REST (0.0, where it
+    started) and the drain at the map's floor of 1, while the loop's own stream is
+    never gated: one day row per tick. A crossing then wakes it at the ODE's own
+    reading (0.8095), and a half-life of silence halves it (0.4048, then 0.2024),
+    with the drain walking back down 3 -> 2 -> 1.
+    """
+
+    quiet_ticks = 60
+    thalamus = Thalamus()
+    world = World(SimConfig(ticks=quiet_ticks), thalamus=thalamus)
+    try:
+        asyncio.run(world.wake(quiet_ticks))
+        assert len(world.day) == quiet_ticks, "the loop's own stream stopped"
+        assert thalamus.crossed == 0, "something crossed with an empty queue"
+        assert thalamus.quiet == quiet_ticks
+        assert thalamus.arousal == 0.0, (
+            f"a quiet session raised the alertness to {thalamus.arousal:.4f}")
+        assert thalamus.arousal_raw > 0.5, (
+            f"this world's stream left the ODE at {thalamus.arousal_raw:.4f}: the "
+            f"self-sustained reading is too small for the claim to mean anything")
+        assert thalamus.drain_depth() == 1 < drain_budget(thalamus.arousal_raw)
+
+        # A CROSSING WAKES IT, at the idle depth: the depth in force is the eased
+        # one, so the first tick of a burst carries ONE event; the wake itself is
+        # the ODE's own reading, handed back undecayed.
+        for index in range(3):
+            thalamus.submit(_event(index))
+        asyncio.run(world.wake(1))
+        assert [a.event_id for a in thalamus.admissions] == ["e000"]
+        assert thalamus.attentions[0].drain == 1, (
+            f"the idle relay crossed {thalamus.attentions[0].drain} event(s)")
+        woken = thalamus.arousal
+        assert woken == pytest.approx(thalamus.arousal_raw), "the wake is not the ODE's reading"
+        assert thalamus.drain_depth() == 3
+        # Awake, the rest of the burst crosses at that depth, in one tick.
+        asyncio.run(world.wake(1))
+        assert [a.event_id for a in thalamus.admissions[1:]] == ["e001", "e002"]
+
+        # THE ATTRACTOR: one half-life of silence halves the alertness, two quarters it.
+        asyncio.run(world.wake(QUIET_HALF_LIFE))
+        assert thalamus.arousal == pytest.approx(woken * 0.5, rel=0.02)
+        assert thalamus.drain_depth() == 2
+        asyncio.run(world.wake(QUIET_HALF_LIFE))
+        assert thalamus.arousal == pytest.approx(woken * 0.25, rel=0.02)
+        assert thalamus.drain_depth() == 1
+        assert world.day and all(int(row["residue"]) == 0 for row in world.day)
+    finally:
+        world.close()

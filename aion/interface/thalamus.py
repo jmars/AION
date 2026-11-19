@@ -11,7 +11,11 @@ as ONE bus-native component with **no new actuator and no new channel**:
 * **a gate** — a salience queue: ``salience = f(class, novelty, urgency)``, drained
   in non-increasing order;
 * **arousal** — a bounded scalar READ off the ODE's state at the tick boundary,
-  scaling how deep the queue drains per tick.
+  scaling how deep the queue drains per tick. REST IS ITS ORIGIN AND ITS
+  ATTRACTOR: it starts at 0, a crossing sets it to the ODE's own reading, and a
+  quiet stretch (ticks the relay had nothing to drain) walks it back by half every
+  ``QUIET_HALF_LIFE`` ticks — so an empty world makes an idle mind. The ODE's
+  state is untouched; the relay's own tick count is what decays.
 
 THE SCORER IS A SEAM, AND THE RIGID MAP IS ITS DEFAULT. ``scorer=None`` is the
 shipped behaviour: the hand-set ``salience_of`` map and ``drain_budget``. A supplied
@@ -102,6 +106,7 @@ __all__ = [
     "Event",
     "EventClass",
     "NOVELTY_WINDOW",
+    "QUIET_HALF_LIFE",
     "SleepOutcome",
     "SalienceScorer",
     "Thalamus",
@@ -143,6 +148,18 @@ AROUSAL_SCALE = 1.0
 #: tick, 1 at rest and 3 at full arousal. Monotone non-decreasing by construction,
 #: and the steps are what the gate prints as the map.
 DRAIN_SPAN = 3
+
+#: How many QUIET ticks it takes for the relay's alertness to HALVE on its way back
+#: to rest (one multiplier of ``0.5 ** (1 / QUIET_HALF_LIFE)`` per quiet tick; a
+#: crossing sets the alertness to the ODE's own reading instead).
+#: MEASURED, not tuned. The regulator's own forgetting time is the anchor -- its
+#: state is a residual on ``-damping * h`` (``regulator/ode.py``, damping 0.5 per
+#: ``TICK_SECONDS`` = 0.05), so ``ln2 / (0.5 * 0.05) = 27.73`` ticks; a one-unit
+#: impulse on that state at a constant ``u`` measured 33-35 ticks to half
+#: (the non-linear field stretches the linear estimate). 28 is that linear constant
+#: rounded to a tick: the relay forgets no faster than the state it reads. TICKS,
+#: never seconds -- a wall clock would make a session unreproducible.
+QUIET_HALF_LIFE = 28
 
 #: ``shorten_tau_to = clamp(TAU_REF_MS * (1 - salience), TAU_MIN_MS, TAU_MAX_MS)``
 #: for a salience at or above the floor, else ``None``. A REQUEST, never applied.
@@ -486,7 +503,16 @@ class Thalamus:
             else os.environ.get(VITAL_ENV, "").strip() == "1"
         )
         self.arousal_scale = float(arousal_scale)
+        #: The alertness the relay ACTS on. Rest (0.0) is its ORIGIN and its
+        #: attractor: it starts here, a crossing sets it to the ODE's own reading,
+        #: and a quiet stretch walks it back (see :meth:`read_arousal`).
         self.arousal = 0.0
+        #: The ODE's OWN reading, before the quiet ease: kept so the decay is a
+        #: measurement against the state, not a number the relay invented.
+        self.arousal_raw = 0.0
+        #: Consecutive ticks at which the queue had nothing to drain. The quiet
+        #: stretch is a TICK COUNT on the relay's own emptiness (no clock).
+        self.quiet = 0
         self.tick = -1
         self.epoch = 0
 
@@ -751,13 +777,49 @@ class Thalamus:
         return bool(hold(top.cls, len(self._queue), self.arousal))
 
     def read_arousal(self, state: Any) -> float:
-        """Read arousal off the ODE's current state/readout (no other input)."""
+        """Read the alertness: the ODE's own reading when the relay is awake, its own
+        eased state when the world has been quiet.
+
+        REST IS BOTH THE ORIGIN AND THE ATTRACTOR. The alertness starts at 0
+        (``Thalamus.arousal``; the ODE's own ``initial_state`` -- and the sleep
+        boundary's reset of it -- hand ``|h| = 0``, which reads as rest anyway).
+        AWAKE, i.e. the queue held something at this tick's :meth:`pump` and
+        ``quiet == 0``, the relay hands the ODE's own reading back, undecayed: the
+        size of the wake is whatever the state produced, and this file invents no
+        second pathway. QUIET, the alertness is the relay's OWN state and this call
+        spends ONE step of it -- ``0.5 ** (1 / QUIET_HALF_LIFE)`` per quiet tick, so
+        the count in :meth:`pump` is what decays and no scalar is scaled.
+
+        ``min(arousal, raw)`` keeps the ease under the reading it eases, which is
+        also what puts a system at rest the moment the ODE's state is reset: the
+        sleep boundary hands ``|h| = 0`` and a sleeping system is not aroused by
+        yesterday's trajectory.
+
+        WHY the ALERTNESS and not a scaled ``raw`` (MEASURED, ledger #1100): ``h`` is
+        driven by the loop's OWN stream -- every tick's stimulus feeds ``u`` -- so a
+        quiet CPU session whose queue was empty on all 40 ticks still read arousal
+        0.0613 -> 0.7562 and drained 1 -> 3. A reading that merely scaled that
+        climbing number was not monotone toward rest either: it dipped to 0.3310 at
+        quiet 31 and climbed back to 0.3581 twenty ticks later, which oscillated the
+        drain between 1 and 2 in a pure quiet stretch.
+
+        Callers: EXACTLY one call per tick at the boundary (``World.tick`` after the
+        solve, ``World.sleep`` after the reset) -- a second call in the same tick
+        would spend a second step. ``pump`` deliberately does not touch ``arousal``:
+        the reading is where this lives, so a probe that sets the reading keeps the
+        drain depth it asked for.
+        """
 
         raw = _h_norm(state)
         if not math.isfinite(raw) or raw <= 0.0:
-            self.arousal = 0.0
+            self.arousal_raw = 0.0
         else:
-            self.arousal = 1.0 - math.exp(-raw / self.arousal_scale)
+            self.arousal_raw = 1.0 - math.exp(-raw / self.arousal_scale)
+        if self.quiet == 0:
+            # AWAKE this tick: any event at all and the ODE's own reading is back.
+            self.arousal = self.arousal_raw
+        else:
+            self.arousal = min(self.arousal, self.arousal_raw) * 0.5 ** (1.0 / QUIET_HALF_LIFE)
         return self.arousal
 
     def _fire_due(self, tick: int) -> list[Event]:
@@ -811,7 +873,15 @@ class Thalamus:
             self.epoch = int(epoch)
         self._fire_due(at)
         if not self._queue:
+            # A QUIET TICK: nothing to cross. The relay counts it -- in TICKS, never
+            # seconds -- and read_arousal spends that count on one step of the
+            # alertness back toward rest. Nothing is touched HERE: what the drain
+            # acts on is the reading, and a caller that sets `arousal` itself (the
+            # thalamus gate's fixed-arousal latency probe, the trained policy's
+            # arms) must keep the depth it asked for.
+            self.quiet += 1
             return None
+        self.quiet = 0
         if self._hold_burst():
             # A HELD burst: everything stays queued and nothing crosses this tick.
             # 0..1 envelopes per tick is still the topology rule, and an event that
