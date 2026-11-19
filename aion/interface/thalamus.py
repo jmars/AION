@@ -623,7 +623,14 @@ class Thalamus:
     def poll_telemetry(self, log: Any, *, tick: int) -> list[Event]:
         """Subscribe to the telemetry log's EXISTING table and enqueue its alarms."""
 
-        row = log.conn.execute("SELECT * FROM ticks WHERE tick = ?", (int(tick),)).fetchone()
+        # The log is keyed on (session, tick) and the tick number restarts every
+        # session, so "the row for tick t" is the NEWEST session's row: bare
+        # WHERE tick = ? + fetchone() reads whichever row the engine yields
+        # first -- on a multi-session log that is the OLDEST session's.
+        row = log.conn.execute(
+            "SELECT * FROM ticks WHERE tick = ? ORDER BY session DESC LIMIT 1",
+            (int(tick),),
+        ).fetchone()
         if row is None:
             return []
         events = self.alarms_from_row(dict(row), tick=int(tick))
