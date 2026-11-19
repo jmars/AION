@@ -1,68 +1,78 @@
 {
-  "band": 0.6,
+  "band": 0.45,
   "status": "missed",
   "final_level": 4,
-  "final_level_ticks": 131,
-  "final_level_hit_rate": 0.3333,
-  "aggregate_hit_rate": 0.4788,
-  "hits": 124,
-  "queries": 259,
+  "final_level_ticks": 88,
+  "final_level_hit_rate": 0.0,
+  "aggregate_hit_rate": 0.0912,
+  "hits": 34,
+  "queries": 373,
+  "reductions": 450,
   "stale_serves": 0,
   "per_session": [
     {
       "name": "m1-L3-self",
-      "hit_rate": 0.4688,
-      "hits": 15,
-      "queries": 32
+      "hit_rate": 0.0,
+      "hits": 0,
+      "queries": 40,
+      "reductions": 50
     },
     {
       "name": "m1-L3-external",
-      "hit_rate": 0.4138,
-      "hits": 12,
-      "queries": 29
+      "hit_rate": 0.0,
+      "hits": 0,
+      "queries": 39,
+      "reductions": 50
     },
     {
       "name": "m1-L4-self",
-      "hit_rate": 0.5333,
-      "hits": 16,
-      "queries": 30
+      "hit_rate": 0.0,
+      "hits": 0,
+      "queries": 39,
+      "reductions": 50
     },
     {
       "name": "m1-L4-external",
-      "hit_rate": 0.3704,
-      "hits": 10,
-      "queries": 27
+      "hit_rate": 0.0,
+      "hits": 0,
+      "queries": 42,
+      "reductions": 50
     },
     {
       "name": "L0",
-      "hit_rate": 0.5161,
-      "hits": 16,
-      "queries": 31
+      "hit_rate": 0.7674,
+      "hits": 33,
+      "queries": 43,
+      "reductions": 50
     },
     {
       "name": "L1",
-      "hit_rate": 0.5517,
-      "hits": 16,
-      "queries": 29
+      "hit_rate": 0.0238,
+      "hits": 1,
+      "queries": 42,
+      "reductions": 50
     },
     {
       "name": "L2",
-      "hit_rate": 0.5517,
-      "hits": 16,
-      "queries": 29
+      "hit_rate": 0.0,
+      "hits": 0,
+      "queries": 44,
+      "reductions": 50
     },
     {
       "name": "L3",
-      "hit_rate": 0.5357,
-      "hits": 15,
-      "queries": 28
+      "hit_rate": 0.0,
+      "hits": 0,
+      "queries": 41,
+      "reductions": 50
     },
     {
       "name": "L4",
-      "hit_rate": 0.3333,
-      "hits": 8,
-      "queries": 24
+      "hit_rate": 0.0,
+      "hits": 0,
+      "queries": 43,
+      "reductions": 50
     }
   ],
-  "reason": "hit-rate 0.3333 against the 0.6 band, stale serves 0"
+  "reason": "aggregate hit-rate 0.0912 (34/373 over 450 reductions) against the 0.45 band, stale serves 0"
 }

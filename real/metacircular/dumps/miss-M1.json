@@ -1,54 +1,54 @@
 {
-  "band": 1.5,
+  "band": 2.5,
   "status": "missed",
-  "load_ratio": 0.995286043807861,
-  "task_ratio": 2.1962396031488454,
-  "worst_ratio": 2.1962396031488454,
+  "load_ratio": 0.9668228196721311,
+  "task_ratio": 2.5548530744006226,
+  "worst_ratio": 2.5548530744006226,
   "arms": {
     "L3": {
       "self_chars": 2888,
       "external_chars": 2917,
       "self": {
-        "load_tv": 8.247396,
-        "task_tv": 3.708333,
+        "load_tv": 6.450521,
+        "task_tv": 2.116667,
         "reductions": 50,
-        "success_rate": 0.4,
-        "declines": 6,
+        "success_rate": 0.52,
+        "declines": 3,
         "session": "m1-L3-self"
       },
       "external": {
-        "load_tv": 8.286458,
-        "task_tv": 1.688492,
+        "load_tv": 6.671875,
+        "task_tv": 1.716667,
         "reductions": 50,
-        "success_rate": 0.34,
-        "declines": 9,
+        "success_rate": 0.22,
+        "declines": 5,
         "session": "m1-L3-external"
       },
-      "load_ratio": 0.9953,
-      "task_ratio": 2.1962
+      "load_ratio": 0.9668,
+      "task_ratio": 1.233
     },
     "L4": {
       "self_chars": 2571,
       "external_chars": 2605,
       "self": {
-        "load_tv": 7.294271,
-        "task_tv": 3.291667,
+        "load_tv": 6.625,
+        "task_tv": 2.402778,
         "reductions": 50,
-        "success_rate": 0.36,
-        "declines": 7,
+        "success_rate": 0.46,
+        "declines": 2,
         "session": "m1-L4-self"
       },
       "external": {
-        "load_tv": 7.601562,
-        "task_tv": 4.5,
+        "load_tv": 7.747396,
+        "task_tv": 0.940476,
         "reductions": 50,
-        "success_rate": 0.34,
-        "declines": 8,
+        "success_rate": 0.46,
+        "declines": 2,
         "session": "m1-L4-external"
       },
-      "load_ratio": 0.9596,
-      "task_ratio": 0.7315
+      "load_ratio": 0.8551,
+      "task_ratio": 2.5549
     }
   },
-  "reason": "worst self/external ratio 2.196 over the 1.5x bound"
+  "reason": "worst self/external ratio 2.555 over the 2.5x bound"
 }
