@@ -792,6 +792,8 @@ class World:
         self.depth = 0
         self.cycle = 0
         self.session = 0
+        #: The epoch the current session began at; the telemetry's session key.
+        self.session_epoch = 0
         self.day: list[dict[str, Any]] = []
         self._ids: dict[Node, int] = {}
         self._last_load = [0.5] * LOAD_DIM
@@ -889,6 +891,11 @@ class World:
         # decay the drain gate found). See ``access_clock`` in __init__.
         self.access_clock += 1
         self.wm.tick = self.access_clock
+        # The store stamps a slot ON WRITE with this clock (see ``MemoryStore.add``),
+        # so a slot created inside the current session is not "ancient" the moment it
+        # exists: without it a promoted/booted slot entered the store at 0 and decayed
+        # at the end of its own cycle as if nothing had ever touched it.
+        self.store.access_clock = self.access_clock
 
         # 0. the sensory edge: input reaches the loop ONLY here, as a stimulus
         line = self.seeded_dmn.lines[tick % len(self.seeded_dmn.lines)] if self.seeded_dmn.lines else f"tick {tick}"
@@ -1016,7 +1023,8 @@ class World:
             self.fe_log.record(measurement)
         if self.telemetry is not None:
             self.telemetry.record_tick(
-                tick=tick, channel_counts=self._tick_counts, gate=decision.to_payload()
+                tick=tick, channel_counts=self._tick_counts,
+                gate=decision.to_payload(), session=self.session_epoch,
             )
             self._tick_counts = {}
 
@@ -1179,6 +1187,12 @@ class World:
 
         count = int(ticks if ticks is not None else self.config.ticks)
         self.session += 1
+        #: The telemetry's cross-session key: the EPOCH this session began at. The
+        #: tick number is session-local, so a log keyed on it alone had cycle N+1
+        #: REPLACE cycle N; the clock's epoch is monotone across sessions and is
+        #: persisted in the state directory, so (session_epoch, tick) keeps every
+        #: session apart, across a process restart too.
+        self.session_epoch = int(self.clock.epoch)
         self.day = []
         # The states are reset HERE, at exactly the boundary that resets the loads
         # (``self.day``), because ``online_head_fit`` pairs them: it stacks
@@ -1249,6 +1263,24 @@ class World:
         where it resets ``self.day``, so the states and the loads handed to the
         solve span one session. A longer-lived history paired old states with the
         current session's loads, which is the mispairing the drain gate measured.
+
+        The refit is NOT held back by a minimum-pairs floor, and that is a MEASURED
+        decision, not an omission. ``h`` is ``HIDDEN_DIM`` wide, so the design matrix
+        has ``HIDDEN_DIM + 1`` columns and a session's first refits are
+        UNDERDETERMINED: the near-flat ridge then returns the minimum-norm
+        interpolant of the few pairs it has (MEASURED on one 220-tick session: the
+        first fit, 8 pairs, reports an in-sample mse of 7.3e-06). Refusing those
+        fits was tried and measured on the drain gate's matched control (3 x 110
+        ticks, head fitted against head frozen): a floor at the determined
+        threshold (``HIDDEN_DIM + 1`` = 65 pairs) moves the control's F level
+        +0.4325 where the frozen head moves +0.2558 and the un-floored refit moves
+        +0.1327, and a floor at 2 x 65 never refits inside a 110-tick session at
+        all (the control then compares a run with itself). So the early interpolant
+        is BETTER than both the seeded head it replaces and a determined fit's
+        late start: the floor makes it worse, and it is not shipped. Warm-starting
+        from the previous solve is a no-op for the same reason the solve is
+        unique: at a fixed ridge the coefficients are determined by the pairs, not
+        by the starting point.
         """
 
         if len(self._h_history) < 4:

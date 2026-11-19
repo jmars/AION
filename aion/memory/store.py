@@ -41,11 +41,19 @@ class MemoryStore:
         self._slots: dict[str, Slot] = {}
         self._key_matrix: np.ndarray | None = None
         self._ids: list[str] = []
+        #: The monotone memory ACCESS clock the world advances once per waking
+        #: tick (``World.access_clock``). A slot is stamped with it ON WRITE, so a
+        #: slot that was written but not yet retrieved enters the decay's grace
+        #: window; ``Slot.last_access`` defaults to 0, which against a monotone
+        #: clock reads as "very stale", and a fresh slot decayed at the end of its
+        #: own cycle as if it were ancient.
+        self.access_clock = 0
 
     # -- table -----------------------------------------------------------
     def add(self, slot: Slot) -> Slot:
         if slot.id in self._slots:
             raise KeyError(f"slot already exists: {slot.id}")
+        slot.last_access = max(slot.last_access, self.access_clock)
         self._slots[slot.id] = slot
         self._invalidate_matrix()
         return slot

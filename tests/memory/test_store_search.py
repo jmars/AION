@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from aion.memory import codecs as C
 from aion.memory import search
@@ -81,3 +82,28 @@ def test_store_rejects_duplicate_ids(trained, corpus, embeddings):
         store.add(C.make_slot(corpus[0]["id"], "again", embeddings[0][0],
                               key_codec=trained.key_codec,
                               value_codec=trained.value_codec))
+
+
+def test_a_slot_written_but_never_retrieved_is_stamped_on_creation():
+    """C3: ``add`` stamps ``last_access`` from the store's access clock.
+
+    ``Slot.last_access`` defaults to 0, which against the world's MONOTONE access
+    clock reads as "very stale": sleep's decay then shrank a slot at the end of the
+    cycle that created it, as if nothing had ever touched it. A slot is written
+    here and never retrieved; the stamp must be the clock at the write.
+    """
+
+    from aion.memory.store import Slot
+
+    store = MemoryStore()
+    store.access_clock = 40
+    slot = store.add(Slot(
+        id="fresh", key=np.zeros(C.KEY_DIM, dtype=np.float32),
+        value=np.zeros(C.VALUE_DIM, dtype=np.float32),
+    ))
+    assert slot.last_access == 40
+    assert store.decay_unaccessed(40 + 4, grace=4, factor=0.5) == [], \
+        "a slot written inside the grace window decayed anyway"
+    assert store.decay_unaccessed(40 + 5, grace=4, factor=0.5) == ["fresh"], \
+        "a slot outside the grace window was spared"
+    assert store.get("fresh").priority == pytest.approx(0.5)

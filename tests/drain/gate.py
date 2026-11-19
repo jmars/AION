@@ -440,12 +440,15 @@ def main() -> int:
     require(*check_determinism())
     require(*check_mechanism(series))
     note("the level's residual movement is the ODE's ONLINE HEAD REFIT, not the "
-         "drain. The refit's pairing is now SAME-SESSION by construction (wake resets "
-         "_h_history where it resets the day's loads), so what is left is the head "
-         "itself: a ridge solve at 1e-6 -- near-unregularised -- re-solved from scratch "
-         "every 10 ticks on as few as 8 pairs early in a session. That underdetermined "
-         "early fit is the cycle-to-cycle wobble; the ridge is a design constant and a "
-         "retune is a new pre-registered change")
+         "drain. The refit's pairing is SAME-SESSION by construction (wake resets "
+         "_h_history where it resets the day's loads). The remaining wobble is the "
+         "head itself: a ridge solve at 1e-6 -- near-unregularised -- re-solved every "
+         "10 ticks on a session's growing pairs. Refusing the UNDERDETERMINED early "
+         "fits (a minimum-pairs floor at HIDDEN_DIM + 1) was measured and does NOT "
+         "help: it moves this control's fitted level +0.4325 where the frozen head "
+         "moves +0.2558 and the un-floored refit moves +0.1327, and a floor at twice "
+         "the unknowns never refits inside a 110-tick session at all. The ridge is a "
+         "design constant; retuning it is a new pre-registered change")
 
     head("teeth: every gated check, on a series broken on purpose")
     for name, tripped, _detail in teeth(series):

@@ -73,3 +73,40 @@ def test_the_stub_world_records_what_the_bus_carried(tmp_path):
 
 def log_route_values(rows):
     return {row["route"] for row in rows}
+
+
+def test_two_sessions_are_kept_apart_and_both_stay_readable(tmp_path):
+    """C1: the tick number is session-local, so the KEY must carry the session.
+
+    Before this, ``tick`` was the primary key, so a second session's tick 0
+    REPLACED the first session's rows: a long multi-session run kept only its last
+    session in the log (which is why the drain harness could only ever read cycle
+    N). Two sessions of the same three tick numbers must both survive, be
+    distinguishable, and still be readable after the file is closed and reopened.
+    """
+
+    path = tmp_path / "sessions.db"
+    with TelemetryLog(path) as log:
+        for session, g in ((7, 0.1), (8, 0.9)):
+            for tick in range(3):
+                log.record_tick(
+                    tick=tick,
+                    channel_counts={"dmn_out": tick + 1},
+                    gate=_gate(g),
+                    session=session,
+                )
+
+        rows = log.ticks()
+        assert [row["session"] for row in rows] == [7, 7, 7, 8, 8, 8]
+        assert [row["tick"] for row in rows] == [0, 1, 2, 0, 1, 2]
+        assert log.sessions() == [7, 8]
+        assert [row["g"] for row in log.ticks(session=7)] == [0.1, 0.1, 0.1]
+        assert [row["g"] for row in log.ticks(session=8)] == [0.9, 0.9, 0.9]
+        assert log.channel_counts(2, session=7) == {"dmn_out": 3}
+        assert log.channel_counts(2, session=8) == {"dmn_out": 3}
+        # the totals are the WHOLE log's, every session (a log, not a snapshot)
+        assert log.channel_totals() == {"dmn_out": 12}
+
+    with TelemetryLog(path) as log:
+        assert log.sessions() == [7, 8]
+        assert len(log.ticks()) == 6

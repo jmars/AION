@@ -430,9 +430,18 @@ before and what is left.
    construction, and the gate's matched-shape control reads fitted **+0.1327**
    against the same frozen +0.2558: the refit buys accuracy instead of charging for
    it. What is LEFT is the head's own noise — a 1e-6 ridge (near-unregularised)
-   re-solved from scratch every 10 ticks on as few as 8 pairs early in a session —
-   which is where the ±0.15 cycle-to-cycle wobble of the level comes from; a ridge
-   retune is a design change, not part of that fix. The second-half clause used to
+   re-solved every 10 ticks on a session's growing pairs — which is where the ±0.15
+   cycle-to-cycle wobble of the level comes from. The obvious lever, a
+   minimum-pairs floor that refuses the underdetermined early fits, was measured on
+   this gate's own matched control and does **not** help: it moves the control's
+   fitted level **+0.4325** where the frozen head moves +0.2558 and the un-floored
+   refit moves +0.1327 (and a floor at twice the unknowns never refits inside a
+   110-tick session at all, so the control would compare a run with itself). The
+   early 8-pair fit is a minimum-norm *interpolant* (in-sample mse 7.3e-06) and it
+   beats both the seeded head it replaces and a late determined fit — the wobble is
+   the LATE, determined, unregularised re-solve, and warm-starting cannot touch it
+   (at a fixed ridge the solution is unique). So the ridge constant is named as a
+   **design option for the human**, not retuned here. The second-half clause used to
    compare the final cycle with the middle one, which is one draw against one draw:
    it passed the mispaired series **by luck** (final −0.10 below the mid, while its
    second half was +0.158 dearer than its first), so it now compares the two
@@ -451,6 +460,15 @@ before and what is left.
    stamped inside the last 4 ticks survives). At `decay_grace=4` against a 220-tick
    session most slots are still outside the window, so the shrink remains broad —
    the grace and the factor are the sleep cycle's constants and were **not** tuned.
+   A slot is also stamped **on write** now (`MemoryStore.add` takes the store's copy
+   of the access clock): a slot written and not yet retrieved used to enter the
+   store at `last_access = 0`, which against a monotone clock is "very stale", so it
+   decayed at the end of its own cycle as if it were ancient. The drain's own decay
+   counts do **not** move (8–22 … exactly as above), and that is honest rather than
+   a miss: the harness's only write point is the session boot, a full 220 ticks
+   before the decay that measures it, so the grace window cannot cover it either
+   way. The fix is proved at unit grain instead (`tests/memory`: a slot written
+   inside the window is spared, outside it is shrunk).
 3. **P23 concentration: flat at ten cycles, and the fixed decay reads slightly
    HIGHER than the blind one did — the accretion signal, printed and not gated.**
    Over ten cycles the top decile takes 0.166 → **0.208** of all accesses (ρ +0.26,
@@ -465,20 +483,46 @@ before and what is left.
    reported, never gated, and it is the input the trainable-thalamus unit needs.
    The gate prints the top-decile share and the busiest slots every cycle, with a
    verdict, and asserts nothing about them.
-4. **The telemetry log does not grow, and it is not an archive.** 86 KB → 98 KB and
-   then flat, because the `ticks` table's primary key is the *session-local* tick
-   number: cycle N+1's rows REPLACE cycle N's. So "the log grows by design" is not
-   what happens here — the log silently discards all but the last session. That is
-   a bookkeeping defect outside this unit's file set (recorded on the result node),
-   and it is why the sweep of the working set, not the log's size, is the gate.
+4. **The telemetry log is an archive now, and it grows like one.** It used to read
+   86 KB → 98 KB and then flat, because the `ticks` table's primary key was the
+   *session-local* tick number: cycle N+1's rows REPLACED cycle N's, so a long run
+   kept only its **last** session and "the log grows by design" was not what the
+   build did. Both tables are now keyed on `(session, tick)`, where `session` is the
+   epoch the session began at — monotone across sessions and persisted in the state
+   directory, so it survives a process restart. MEASURED: 90 KB after cycle 0, then
+   +47–57 KB per cycle, **561 KB at ten cycles**, every session fully readable
+   afterwards (10 sessions × 220 ticks; `tests/bus` and `tests/drain` assert it, and
+   the drain gate bounds the file at 8 MiB and does not require it to be flat). The
+   working set, not the log's size, is what the gate sweeps.
 
-The 30-cycle long mode (`AION_DRAIN_LONG=1`, 450 s) passes the same gate and prints
-what it adds: the store still stops at 36 and never moves again (26 cycles), tables at
-16, promoted-keep at 7, envelopes/tick 6.18 → 5.35, residue 0 throughout — structural
-results the two fixes do not touch. Its F and P23 series (**+0.1484** and 0.196 →
-0.236) were measured on the **pre-fix** build, with the mispaired head and the blind
-decay, and they have NOT been re-taken; the long mode is the first thing to re-run
-before the P23 numbers are used for anything but their direction.
+The 30-cycle long mode (`AION_DRAIN_LONG=1`, 252 s on this box, digest
+`5fbd7bb7bfb05d42`) passes the same gate and prints what it adds. MEASURED on this
+build, 30 × 220 ticks, 17500 accesses: the store still stops at **36** and never
+moves again (26 cycles), tables 16/16, promoted-keep 5 → **7**, envelopes/tick
+6.18 → 5.35, epoch 24 → **956** (~13 bumps per cycle, bounded by the work), residue
+0 in all 30 cycles, decayed 8–24 of 29–36 slots per cycle (access-based, not the
+uniform 36/36 the blind decay produced), and the log 90 KB → **1.63 MB** — one
+series per session, bounded, 5× under its 8 MiB budget. Two numbers moved against
+the **pre-fix** long series this paragraph used to quote, both for the better:
+
+* **F does not ratchet: 1.8715 → 1.6951 (−0.1764)**, final session rho −0.2242,
+  level-vs-cycle rho −0.3135. The stale pre-fix series read **+0.1484** (ending
+  *above* its first cycle) — the level step the mispaired head refit used to charge.
+  The series' 30 tail-means are
+  `1.8715, 2.0826, 1.6541, 1.8221, 1.7013, 1.8347, 1.7726, 1.8177, 1.7851, 1.9475,
+  1.7222, 1.7442, 1.8465, 1.5938, 1.4843, 1.7251, 1.6247, 1.6464, 1.8014, 1.6908,
+  1.6673, 1.9440, 1.7392, 1.5952, 1.7134, 1.7864, 1.8830, 1.7752, 1.5063, 1.6951`:
+  a wobble with no trend, not a climb.
+* **P23 concentration is RISING and higher than the stale record**: top-decile
+  share 0.1658 → **0.2413** (ρ **+0.8950**), where the pre-fix long series read
+  0.196 → 0.236 (ρ +0.90). The endpoint is what moved: the fixed decay spares what
+  retrieval touched, priority multiplies the score, and three slots
+  (`L2-0-0015`, `promoted-7a0421bd2923`, `promoted-37d1ecf97fed`, with
+  `L2-0-0021` swapping in and out of the third place) take 1566 / 1336 / 1321 of
+  the 17500 accesses while the working set stays flat at 36. A **flat** working set
+  can still **concentrate** — that is the tension P23 is printed to expose, it is
+  reported and never gated, and this is the post-fix number the trainable-thalamus
+  unit's guards cited as direction.
 
 Honest limits: the CPU tier is the tier this runs (fixture DMN, deterministic CEN,
 no endpoint); the budgets are *stated* numbers with headroom over a measured

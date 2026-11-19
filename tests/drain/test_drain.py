@@ -283,6 +283,8 @@ def test_the_access_clock_stamps_retrievals_and_the_decay_reads_it():
         world.curriculum.ingest(world.store, level=2, epoch=0)
         asyncio.run(world.wake(24))
         assert world.wm.tick == world.access_clock == 24
+        assert world.store.access_clock == world.access_clock, \
+            "the store did not see the access clock: a slot written now is born stale"
         assert any(slot.last_access > 0 for slot in world.store), \
             "no retrieval stamped a slot: the decay is blind again"
 
@@ -306,3 +308,29 @@ def test_the_access_clock_stamps_retrievals_and_the_decay_reads_it():
         survivors = [slot for slot in world.store if slot.id in set(spared)]
         assert all(slot.priority == pytest.approx(1.0) for slot in survivors), \
             "a slot accessed inside the grace window was shrunk anyway"
+
+
+def test_a_multi_session_run_keeps_every_session_in_the_telemetry_log():
+    """C1, end to end: the run's log answers for ALL its cycles, not just the last.
+
+    This is the regression the drain harness found: the tick number is
+    session-local and was the primary key, so cycle 2's rows replaced cycle 1's and
+    the database was only ever as big as one session. Reopened after the run, the
+    log must hold one full tick series per cycle, keyed by the epoch each session
+    began at.
+    """
+
+    from aion.telemetry.log import TelemetryLog
+
+    series = run(short_config(), out_dir=tempfile.mkdtemp(prefix="aion-drain-log-"))
+    path = Path(series.run_dir) / "telemetry.db"
+    with TelemetryLog(path) as log:
+        sessions = log.sessions()
+        assert len(sessions) == series.config.cycles, (
+            f"the log kept {len(sessions)} of {series.config.cycles} session(s): "
+            "the session key is not keeping them apart"
+        )
+        assert sessions == sorted(sessions)
+        for session in sessions:
+            rows = log.ticks(session=session)
+            assert [row["tick"] for row in rows] == list(range(series.config.ticks))

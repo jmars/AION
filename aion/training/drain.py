@@ -66,9 +66,11 @@ HONEST LIMITS, stated because a reader will look for them:
   remains a broad shrink; the constant is the sleep cycle's, untouched here. The
   concentration measure stays the harness's because the store keeps a last stamp
   and no access COUNT;
-* the telemetry log's primary key is the SESSION-LOCAL tick number, so cycle
-  N+1's rows REPLACE cycle N's: the database's size is flat because the log is
-  overwritten, not because it is compacted. Reported, not asserted green.
+* the telemetry log is keyed on ``(session, tick)``, where ``session`` is the epoch
+  the session began at, so every cycle's rows survive: the database grows with the
+  number of sessions, which is what a log by design does (MEASURED: 90 KB after
+  cycle 0, then +47-57 KB per cycle, 561 KB at ten). The gate BOUNDS it (8 MiB) and
+  does not require it to be flat -- the working set is the thing that must be.
 """
 
 from __future__ import annotations
