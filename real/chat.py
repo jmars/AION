@@ -61,6 +61,29 @@ THE SHAPE.
     they are the observer's controls over a process, not things the agent hears.
     They arrive on the same inbox and are handled by the loop.
 
+THE SCREEN (``--tui``, or auto on a tty whose ``$TERM`` is not ``dumb``). ONE
+process, ONE screen, TWO DRAWN WINDOWS. The OUTPUT window is a scrollable view over
+a bounded ring of exactly the lines this loop prints — the same lines, in the same
+order, at the same cadence, because the loop is not re-implemented for the screen:
+``run_loop``'s ``out`` is a ``RingIO`` (a ``TextIO`` over the ring) whose write
+ends in one repaint, and the headless path passes ``sys.stdout`` or a ``StringIO``
+and never constructs it. The INPUT window is a ``TextBox`` — a hand-rolled editor
+over ``getch`` codes, not ``curses.textpad``, because the box is where a keystroke
+becomes a LINE FOR THE SAME INBOX the daemon reader posts to, and that mapping has
+to be testable without a terminal. The keyboard is polled (``nodelay`` ``getch``, a
+task in the loop's own event loop): no second thread, no lock, and every curses
+call stays on the main thread; the loop never waits for a keystroke. Ctrl-C is the
+BOX's key — ``raw`` mode means it is never a signal, so no keystroke can interrupt
+the loop: over TEXT it clears the line, over an EMPTY line it returns ``:quit``
+through the inbox. Ctrl-D is ``_EOF``, the reader's own end-of-input. ``endwin``
+runs on every exit path, and a dumb terminal never engages curses at all.
+
+WHAT IS NOT MEASURED HERE. The drawn frame is not: ``pytest tests/world/test_chat.py``
+drives the ring, the box, the ring-fills-exactly-the-stream claim and the
+dumb-terminal refusal headlessly, plus ONE pty test (stdlib ``pty``) that claims
+the draw path ran and the terminal was handed back. What the eyes see between
+those claims — colours, flicker, a resize mid-burst — is the human's to judge.
+
 TWO TIERS. default = the CPU tier: fixture seats, deterministic, no network, no
 GPU, no model — the same scripted inputs give the same outputs, which is what
 makes ``tests/world/test_chat.py`` a claim rather than a transcript. ``--live`` =
@@ -96,13 +119,25 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import io
+import os
+import signal
 import sys
 import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Sequence, TextIO
+from typing import Any, Iterable, Sequence, TextIO
+
+try:                                  # the TUI's one dependency; the headless path
+    import curses                     # never touches it
+except ImportError:                   # pragma: no cover - a python built without ncurses
+    curses = None                     # type: ignore[assignment]
+
+#: What curses raises for a terminal that answered badly — and, on a python with no
+#: curses at all, a type the TUI's guards can still name without blowing up.
+CURSES_ERROR = curses.error if curses is not None else RuntimeError
 
 LANE = Path(__file__).resolve().parents[1]
 METACIRCULAR = Path(__file__).resolve().parent / "metacircular"
@@ -517,6 +552,581 @@ def repl(chat: Chat, inbox: asyncio.Queue, *, ticks: int | None = None,
 
 
 # --------------------------------------------------------------------------- #
+# The TUI: one process, one screen, two drawn windows
+# --------------------------------------------------------------------------- #
+
+#: The output window's backlog. Bounded on purpose: the screen is a VIEW of the
+#: stream, not a transcript — nothing here is written to memory (the world's day
+#: log is the run's record), so a long session costs screen space and nothing else.
+RING_LINES = 5000
+
+#: The input window's height: the rule, the line being typed, the key hint.
+INPUT_ROWS = 3
+
+#: How often the key poll looks. ``getch`` is put in ``nodelay`` mode, so this is
+#: the loop's worst-case key latency and never a wait INSIDE the loop.
+KEY_POLL_S = 0.03
+
+PROMPT = "> "
+
+#: The keys, at the codes a keyboard sends. The first values are the bytes a
+#: terminal delivers; the bracketed ones are what curses reports on this box
+#: (MEASURED: KEY_ENTER 343, KEY_BACKSPACE 263, KEY_LEFT 260, KEY_RIGHT 261,
+#: KEY_DC 330, KEY_HOME 262, KEY_END 360, KEY_UP 259, KEY_DOWN 258,
+#: KEY_PPAGE 339, KEY_NPAGE 338, KEY_RESIZE 410). Pinned here so the box is a pure
+#: object: the tests feed it the same stream a terminal does, with no screen.
+KEY_ENTER = (10, 13, 343)
+KEY_BACKSPACE = (8, 127, 263)
+KEY_CTRL_A, KEY_CTRL_C, KEY_CTRL_D, KEY_CTRL_U = 1, 3, 4, 21
+KEY_UP, KEY_DOWN, KEY_LEFT, KEY_RIGHT = 259, 258, 260, 261
+KEY_DC, KEY_HOME, KEY_END = 330, 262, 360
+KEY_PPAGE, KEY_NPAGE, KEY_RESIZE = 339, 338, 410
+
+#: The hint on the input window's third row. ASCII only: a terminal that cannot
+#: draw a fancy glyph must never be the reason the surface dies.
+HINT = " | ".join(COMMANDS) + " | up/down scroll, End follows, ^C clears a line or quits"
+
+
+def _wrap(line: str, width: int) -> list[str]:
+    """One stream line as the rows the window draws it on."""
+
+    if width < 1 or len(line) <= width:
+        return [line]
+    return [line[start:start + width] for start in range(0, len(line), width)]
+
+
+class LineRing:
+    """The output window's content: the loop's lines, bounded, with a view cursor.
+
+    Pure — no screen, no terminal, no clock — which is why the scroll and trim
+    claims are testable headlessly while the drawn window is the one thing a test
+    on this box cannot see.
+
+    The cursor is an ABSOLUTE line index (``top``) or ``None`` for FOLLOWING. An
+    absolute index is what makes a scrolled-back view stay put while the loop keeps
+    printing: new lines append past the window, they do not push the text under the
+    human's eyes. Trimming from the front moves ``base``, and a ``top`` that fell
+    off the front is pinned to ``base``.
+    """
+
+    def __init__(self, capacity: int = RING_LINES) -> None:
+        if int(capacity) < 1:
+            raise ValueError("a ring needs room for at least one line")
+        self.capacity = int(capacity)
+        self._lines: list[str] = []
+        self.base = 0                  # absolute index of _lines[0]
+        self.top: int | None = None    # absolute index of the first line on screen
+
+    # -- the buffer -------------------------------------------------------- #
+    def __len__(self) -> int:
+        return len(self._lines)
+
+    @property
+    def total(self) -> int:
+        """How many lines this ring has ever held — the index one past the last."""
+
+        return self.base + len(self._lines)
+
+    def add(self, line: str) -> None:
+        self._lines.append(line)
+        dropped = len(self._lines) - self.capacity
+        if dropped > 0:
+            del self._lines[:dropped]
+            self.base += dropped
+            if self.top is not None and self.top < self.base:
+                self.top = self.base
+
+    def add_lines(self, lines: Iterable[str]) -> None:
+        for line in lines:
+            self.add(line)
+
+    def as_list(self) -> list[str]:
+        """The lines still held, oldest first — the window's whole world."""
+
+        return list(self._lines)
+
+    # -- the view cursor --------------------------------------------------- #
+    def following(self) -> bool:
+        return self.top is None
+
+    def to_tail(self) -> None:
+        self.top = None
+
+    def to_top(self) -> None:
+        if self._lines:
+            self.top = self.base
+
+    def back(self) -> int:
+        """How many lines the view sits behind the tail."""
+
+        if self.top is None:
+            return 0
+        return max(0, self.total - int(self.top))
+
+    def scroll(self, lines: int, *, height: int = 1) -> None:
+        """Move the view by ``lines`` LOGICAL lines (negative = into the backlog).
+
+        A following view moves from a screenful above the tail, so the first
+        scroll-up can overlap what is already on screen; the backlog is not lost,
+        it is one line further up. Reaching the tail resumes the follow, so the
+        window never sits in a stale place while the loop runs.
+        """
+
+        if not self._lines:
+            return
+        floor = max(self.base, self.total - max(1, int(height)))
+        here = self.top if self.top is not None else floor
+        top = max(self.base, min(self.total - 1, here + int(lines)))
+        self.top = None if top >= floor else top
+
+    # -- the window's rows ------------------------------------------------- #
+    def rows(self, height: int, width: int) -> list[str]:
+        """``height`` rows of ``width`` columns, wrapped, newest at the bottom."""
+
+        if height <= 0 or width <= 0 or not self._lines:
+            return []
+        if self.top is None:
+            out: list[str] = []
+            for line in reversed(self._lines):
+                wrapped = _wrap(line, width)
+                room = height - len(out)
+                if len(wrapped) >= room:
+                    return wrapped[len(wrapped) - room:] + out
+                out = wrapped + out
+            return out
+        start = max(0, min(int(self.top) - self.base, len(self._lines)))
+        out = []
+        for line in self._lines[start:]:
+            out.extend(_wrap(line, width))
+            if len(out) >= height:
+                break
+        return out[:height]
+
+
+class TextBox:
+    """The input window's line editor — a pure object over key codes.
+
+    NOT ``curses.textpad.TextBuffer``: the box is where a keystroke becomes a LINE
+    FOR THE INBOX, and that mapping has to be driveable without a terminal. It is
+    forty lines, it owns its own cursor, and it takes exactly what a keyboard sends.
+    It sets NO terminal state of its own: curses already put the terminal in its
+    mode, and the box is UI, not terminal discipline.
+    """
+
+    def __init__(self) -> None:
+        self.text = ""
+        self.cursor = 0
+
+    # -- the editor -------------------------------------------------------- #
+    def clear(self) -> None:
+        self.text = ""
+        self.cursor = 0
+
+    def insert(self, char: str) -> None:
+        self.text = self.text[:self.cursor] + char + self.text[self.cursor:]
+        self.cursor += len(char)
+
+    def _backspace(self) -> None:
+        if self.cursor > 0:
+            self.text = self.text[:self.cursor - 1] + self.text[self.cursor:]
+            self.cursor -= 1
+
+    def _delete(self) -> None:
+        if self.cursor < len(self.text):
+            self.text = self.text[:self.cursor] + self.text[self.cursor + 1:]
+
+    def render(self, width: int) -> tuple[str, int]:
+        """The text to draw and the cursor's column, for a window ``width`` wide.
+
+        A line longer than the window scrolls horizontally instead of being cut, so
+        the cursor is always where the typist put it.
+        """
+
+        if width <= 0:
+            return "", 0
+        start = max(0, self.cursor - width + 1)
+        return self.text[start:start + width], self.cursor - start
+
+    def handle(self, key: int) -> str | None:
+        """One ``getch`` code in; the line to submit out, or ``None``.
+
+        ``None`` means "nothing to submit": an ordinary editing key, or an Enter on
+        an empty line (an empty line is not an event — ``Chat.hear`` refuses it, and
+        the headless reader's empty lines are skipped by the same loop).
+
+        THE FOUR ENDINGS, all of them the loop's own:
+
+        * Enter returns the typed line, which the caller posts to the same INBOX
+          the headless daemon posts to — one inbox, one drain.
+        * Ctrl-C over TEXT clears the line (an editor key while you are typing);
+          Ctrl-C over an EMPTY line returns ``:quit``, the loop's own command,
+          through that same inbox. Chosen because the alternative — a bare quit —
+          throws away a half-typed line a person cannot get back, and because
+          ``raw`` mode means this key is never a signal: no keystroke can interrupt
+          the loop.
+        * Ctrl-D returns ``_EOF``, the reader's own end-of-input sentinel, so a
+          terminal leaves exactly the way a piped EOF does.
+        """
+
+        if key in KEY_ENTER:
+            line = self.text.strip()
+            self.clear()
+            return line or None
+        if key in KEY_BACKSPACE:
+            self._backspace()
+            return None
+        if key == KEY_DC:
+            self._delete()
+            return None
+        if key == KEY_LEFT:
+            self.cursor = max(0, self.cursor - 1)
+            return None
+        if key == KEY_RIGHT:
+            self.cursor = min(len(self.text), self.cursor + 1)
+            return None
+        if key in (KEY_HOME, KEY_CTRL_A):
+            self.cursor = 0
+            return None
+        if key == KEY_END:
+            self.cursor = len(self.text)
+            return None
+        if key in (KEY_CTRL_U,):
+            self.clear()
+            return None
+        if key == KEY_CTRL_C:
+            if self.text:
+                self.clear()
+                return None
+            return ":quit"
+        if key == KEY_CTRL_D:
+            return _EOF
+        if key >= 32:
+            char = chr(key)
+            if char.isprintable():
+                self.insert(char)
+        return None
+
+
+class RingIO(io.TextIOBase):
+    """``run_loop``'s ``out`` for the TUI: the loop's print path, wired to the ring.
+
+    THE LOOP DOES NOT MOVE. It still prints the same lines, in the same order, at
+    the same cadence; the only differences are where the bytes land and that each
+    burst ends in a repaint. The headless surface passes ``sys.stdout`` or a
+    ``StringIO`` and this class is never constructed, so the two cannot drift — and
+    ``test_the_output_window_is_the_headless_stream`` measures that they do not.
+    """
+
+    def __init__(self, ring: LineRing, on_write: Any = None) -> None:
+        super().__init__()
+        self.ring = ring
+        self.on_write = on_write
+        self._partial = ""
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        self._partial += text
+        while True:
+            head, newline, rest = self._partial.partition("\n")
+            if not newline:
+                break
+            self.ring.add(head)
+            self._partial = rest
+        if self.on_write is not None:
+            self.on_write()
+        return len(text)
+
+    def flush(self) -> None:
+        # Nothing is buffered but a partial line (a print always ends in "\n"), so
+        # there is nothing to push; the redraw already happened in write().
+        return None
+
+
+class Tui:
+    """ONE screen: the output window over the ring, the input window over the box.
+
+    Every draw rebuilds both windows and hands them to curses with ONE
+    ``doupdate`` — the library's own update discipline, so a burst of lines is a
+    single repaint and the screen does not flicker. The geometry is re-read on every
+    draw, so KEY_RESIZE needs no handler: the next draw IS the new shape.
+    """
+
+    def __init__(self, ring: LineRing, box: TextBox, *,
+                 input_rows: int = INPUT_ROWS) -> None:
+        self.ring = ring
+        self.box = box
+        self.input_rows = max(1, int(input_rows))
+        self.screen: Any = None
+        self._out: Any = None
+        self._in: Any = None
+        self._geom: tuple[int, int] | None = None
+        self._out_h = 1
+
+    # -- the terminal ------------------------------------------------------ #
+    def start(self) -> None:
+        """Take the terminal.
+
+        ``raw`` on purpose: with ``raw`` a Ctrl-C arrives as a KEY the box handles
+        instead of a SIGINT, so a keystroke can never interrupt the loop — and the
+        loop is in this same process.
+        """
+
+        if curses is None:
+            raise RuntimeError("this python has no curses: the TUI is unavailable")
+        self.screen = curses.initscr()
+        curses.noecho()
+        curses.raw()
+        self.screen.keypad(True)
+        self.screen.nodelay(True)
+        try:
+            curses.curs_set(1)
+        except CURSES_ERROR:          # a terminal that cannot place a cursor
+            pass
+        self.draw()
+
+    def stop(self) -> None:
+        """Hand the terminal back. Called on EVERY exit path, and only once."""
+
+        screen, self.screen = self.screen, None
+        self._out = self._in = None
+        self._geom = None
+        if screen is None or curses is None:
+            return
+        for undo in (curses.noraw, curses.echo):
+            try:
+                undo()
+            except CURSES_ERROR:
+                pass
+        try:
+            curses.endwin()
+        except CURSES_ERROR:
+            pass
+
+    def keys(self) -> list[int]:
+        """Every code the keyboard has right now — bounded, so a paste cannot starve
+        the loop's next tick."""
+
+        if self.screen is None:
+            return []
+        out: list[int] = []
+        while len(out) < 256:
+            try:
+                key = self.screen.getch()
+            except CURSES_ERROR:
+                return out
+            if key == -1:
+                return out
+            out.append(key)
+        return out
+
+    # -- the frame --------------------------------------------------------- #
+    def draw(self) -> None:
+        if self.screen is None or curses is None:
+            return
+        try:
+            rows, cols = self.screen.getmaxyx()
+        except CURSES_ERROR:
+            return
+        if rows < 2 or cols < 2:
+            return
+        if (rows, cols) != self._geom:
+            self._geom = (rows, cols)
+            try:
+                self.screen.clear()   # a resize leaves the old frame's debris
+            except CURSES_ERROR:
+                pass
+            self._out_h = max(1, rows - self.input_rows)
+            self._out = curses.newwin(self._out_h, cols, 0, 0)
+            self._in = curses.newwin(rows - self._out_h, cols, self._out_h, 0)
+        width = cols - 1              # the last cell of a row is the wrap trap
+        out_h = self._out_h
+        in_h = rows - out_h
+
+        self._out.erase()
+        for index, text in enumerate(self.ring.rows(out_h, width)):
+            self._put(self._out, index, text[:width])
+        self._out.noutrefresh()
+
+        self._in.erase()
+        self._put(self._in, 0, self._note(width))
+        text, column = self.box.render(max(1, width - len(PROMPT)))
+        self._put(self._in, 1, (PROMPT + text)[:width])
+        if in_h > 2:
+            self._put(self._in, 2, HINT[:width])
+        try:
+            self._in.move(1, min(width - 1, max(0, len(PROMPT) + column)))
+        except CURSES_ERROR:
+            pass
+        self._in.noutrefresh()
+        try:
+            curses.doupdate()
+        except CURSES_ERROR:
+            pass
+
+    def _note(self, width: int) -> str:
+        """The rule above the box: whether the window is following the loop."""
+
+        where = ("following the loop" if self.ring.following()
+                 else f"{self.ring.back()} line(s) back")
+        return f"-- {where} --".ljust(width)[:width]
+
+    @staticmethod
+    def _put(window: Any, row: int, text: str) -> None:
+        try:
+            window.addstr(row, 0, text)
+        except CURSES_ERROR:
+            pass                      # the bottom-right cell: nothing to say
+
+
+async def _keyboard(tui: Tui, ring: LineRing, box: TextBox,
+                    inbox: asyncio.Queue) -> None:
+    """THE BOX'S SIDE OF THE INBOX: keystrokes in, lines posted, nothing else.
+
+    A task in the loop's own event loop, polling a ``nodelay`` ``getch`` — no
+    thread, no lock, and every curses call in the process stays on the main thread.
+    Between polls it yields, so the loop's tick and its pacing are untouched: the
+    loop never waits for a keystroke, and a keystroke never enters the loop except
+    as a line in the inbox (the loop's own drain decides what it is).
+    """
+
+    while True:
+        keys = tui.keys()
+        if keys:
+            for key in keys:
+                if key in (KEY_UP, KEY_DOWN, KEY_PPAGE, KEY_NPAGE, KEY_HOME, KEY_END):
+                    _scroll(ring, tui, key)
+                    continue
+                line = box.handle(key)
+                if line is not None:
+                    inbox.put_nowait(line)
+            tui.draw()
+        await asyncio.sleep(KEY_POLL_S)
+
+
+def _scroll(ring: LineRing, tui: Tui, key: int) -> None:
+    """The backlog's keys. They never reach the box, so a line being typed survives
+    a look back at what the loop said."""
+
+    page = max(1, tui._out_h - 2)
+    if key == KEY_UP:
+        ring.scroll(-1, height=tui._out_h)
+    elif key == KEY_DOWN:
+        ring.scroll(+1, height=tui._out_h)
+    elif key == KEY_PPAGE:
+        ring.scroll(-page, height=tui._out_h)
+    elif key == KEY_NPAGE:
+        ring.scroll(+page, height=tui._out_h)
+    elif key == KEY_HOME:
+        ring.to_top()
+    else:
+        ring.to_tail()
+
+
+async def _tui_loop(chat: Chat, ring: LineRing, box: TextBox, tui: Tui,
+                    inbox: asyncio.Queue, *, ticks: int | None, tick_s: float,
+                    verbosity: str) -> int:
+    """The loop and the keyboard, two tasks in ONE process, one screen."""
+
+    loop_task = asyncio.create_task(
+        run_loop(chat, inbox, ticks=ticks, tick_s=tick_s, verbosity=verbosity,
+                 out=RingIO(ring, tui.draw)))
+    keys_task = asyncio.create_task(_keyboard(tui, ring, box, inbox))
+    try:
+        return await loop_task
+    finally:
+        keys_task.cancel()
+        try:
+            await keys_task
+        except asyncio.CancelledError:
+            pass
+
+
+def _can_curses() -> bool:
+    """A tty on both ends and a terminal curses can actually drive.
+
+    MEASURED: ``$TERM`` is ``dumb`` on this box's non-tty runs, and curses on a dumb
+    terminal draws nothing and dies on the first ``getch``. A dumb term therefore
+    NEVER engages curses, whatever the flags say.
+    """
+
+    if curses is None:
+        return False
+    if os.environ.get("TERM", "") in ("", "dumb", "unknown"):
+        return False
+    try:
+        return bool(sys.stdin.isatty() and sys.stdout.isatty())
+    except (AttributeError, ValueError):
+        return False
+
+
+def _wants_tui(args: argparse.Namespace) -> bool:
+    """``--tui`` / ``--no-tui`` / auto: a tty and a terminal that is not dumb."""
+
+    if getattr(args, "no_tui", False):
+        return False
+    if getattr(args, "tui", False):
+        return True
+    return _can_curses()
+
+
+def tui(chat: Chat, inbox: asyncio.Queue, *, ticks: int | None = None,
+        tick_s: float = 0.0, verbosity: str = "compact",
+        preamble: Sequence[str] = ()) -> int:
+    """Run the loop with the two drawn windows, in this process.
+
+    ``preamble`` is what the screen starts with — the banner, and whatever the setup
+    printed before curses took the terminal. ``endwin`` runs on EVERY exit path
+    (``:quit``, EOF, an exception, SIGINT, SIGTERM): a terminal left in curses mode
+    is the worst bug this surface could ship.
+    """
+
+    if not _can_curses():
+        print(f"no tty (TERM={os.environ.get('TERM', '')!r}): the chat runs headless",
+              flush=True)
+        return repl(chat, inbox, ticks=ticks, tick_s=tick_s, verbosity=verbosity)
+
+    ring = LineRing()
+    ring.add_lines(preamble)
+    box = TextBox()
+    screen = Tui(ring, box)
+    try:
+        screen.start()
+    except (CURSES_ERROR, RuntimeError) as exc:
+        print(f"curses could not start ({exc}): the chat runs headless", flush=True)
+        screen.stop()
+        return repl(chat, inbox, ticks=ticks, tick_s=tick_s, verbosity=verbosity)
+
+    saved: dict[int, Any] = {}
+
+    def _stop(signum: int, frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    for number in (signal.SIGINT, signal.SIGTERM):
+        saved[number] = signal.getsignal(number)
+        signal.signal(number, _stop)
+    try:
+        return asyncio.run(_tui_loop(chat, ring, box, screen, inbox, ticks=ticks,
+                                     tick_s=tick_s, verbosity=verbosity))
+    except KeyboardInterrupt:
+        print("\r\nthe terminal was interrupted (SIGINT/SIGTERM); the screen is back",
+              flush=True)
+        return 130
+    finally:
+        screen.stop()
+        for number, handler in saved.items():
+            signal.signal(number, handler)
+        if not chat.closed:
+            # The same release the headless path does on a crash: the world's Prolog
+            # server is a thread, and the residue check belongs to the clean path.
+            try:
+                chat.close()
+            except RuntimeError:
+                pass
+
+
+# --------------------------------------------------------------------------- #
 # The two tiers
 # --------------------------------------------------------------------------- #
 
@@ -676,12 +1286,34 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     ap.add_argument("--dream-endpoint", default=None,
                     help="the live twin's endpoint (--live only; default "
                          "AION_MC_DREAM). Unset means the dream arm is OFF")
+    ap.add_argument("--tui", action="store_true",
+                    help="the two-window TUI (a scrollable output window and a text "
+                         "box that posts to the same inbox), in this process. "
+                         "Default: engaged automatically on a tty whose $TERM is not "
+                         "'dumb'; a dumb term never engages curses")
+    ap.add_argument("--no-tui", action="store_true",
+                    help="force the headless surface (the daemon reader on stdin) even "
+                         "on a tty — the gates' path, and the one to reach for when "
+                         "the screen is being read by something else")
     return ap.parse_args(argv)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
-    import os
+def _surface(chat: Chat, inbox: asyncio.Queue, args: argparse.Namespace,
+             tick_s: float, preamble: Sequence[str]) -> int:
+    """The two surfaces, one choice: the drawn screen or the byte stream.
 
+    ``preamble`` is the TUI's alone (what the screen starts with); the headless path
+    prints its own lines exactly as it always has, so its bytes cannot move.
+    """
+
+    if not _wants_tui(args):
+        return repl(chat, inbox, ticks=args.ticks, tick_s=tick_s,
+                    verbosity=args.verbosity)
+    return tui(chat, inbox, ticks=args.ticks, tick_s=tick_s,
+               verbosity=args.verbosity, preamble=preamble)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     state_dir = Path(args.state_dir).resolve() if args.state_dir else None
     tick_s = args.tick_s if args.tick_s is not None else (0.0 if args.live else 1.0)
@@ -689,7 +1321,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.live:
         import seats
 
-        print(f"aion chat: LIVE tier, curriculum level {args.level}")
+        tier = f"aion chat: LIVE tier, curriculum level {args.level}"
+        print(tier)
         print(f"  GPU lock: {seats.GPU_LOCK}")
         work_dir = Path(args.work).resolve() if args.work else Path(
             tempfile.mkdtemp(prefix="aion-chat-work-"))
@@ -702,8 +1335,10 @@ def main(argv: Sequence[str] | None = None) -> int:
                     dream_endpoint=args.dream_endpoint
                     or os.environ.get("AION_MC_DREAM"))
                 try:
-                    return repl(chat, inbox, ticks=args.ticks, tick_s=tick_s,
-                                verbosity=args.verbosity)
+                    # The seat lines scrolled past before curses took the screen; the
+                    # placement the seats landed on rides in with the label instead.
+                    return _surface(chat, inbox, args, tick_s,
+                                    preamble=[tier, chat.label, BANNER])
                 finally:
                     if not chat.closed:
                         chat.world.close()
@@ -714,11 +1349,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         except seats.SeatError as exc:
             print(f"  BLOCKED seat: {exc}", file=sys.stderr)
             return 2
-    print(f"aion chat: CPU tier (fixture seats), curriculum level {args.level}")
+    tier = f"aion chat: CPU tier (fixture seats), curriculum level {args.level}"
+    print(tier)
     chat = open_cpu(level=args.level, state_dir=state_dir,
                     ingest=not args.no_ingest)
-    return repl(chat, inbox, ticks=args.ticks, tick_s=tick_s,
-                verbosity=args.verbosity)
+    return _surface(chat, inbox, args, tick_s, preamble=[tier, BANNER])
 
 
 if __name__ == "__main__":

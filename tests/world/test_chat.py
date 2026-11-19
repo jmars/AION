@@ -44,8 +44,11 @@ from __future__ import annotations
 
 import asyncio
 import io
+import os
+import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import pytest
@@ -384,3 +387,262 @@ def test_status_prints_the_sessions_own_numbers() -> None:
         assert "effector: 0 executed, 1 refused" in text, (
             "the loop's Cmd disposition is not in the session's numbers")
         session.close()
+
+
+# --------------------------------------------------------------------------- #
+# 7. the TUI: the two windows, and the one thing these tests cannot see
+# --------------------------------------------------------------------------- #
+#
+# The screen itself is what no headless test can see. What IS a claim: the two
+# pure objects the screen is drawn FROM (the ring and the box), that the output
+# window's content is exactly the headless stream, that a keystroke reaches the
+# loop only through the inbox, and that a dumb terminal never engages curses.
+# The drawn frame gets ONE pty test (a real terminal, in-process stdlib only):
+# it claims the draw path ran and that the terminal was handed back.
+
+
+def test_the_ring_keeps_a_bounded_backlog_and_scrolls_over_it() -> None:
+    """The output window's buffer: bounded, wrapped, and a cursor that stays put."""
+
+    ring = chat_surface.LineRing(capacity=4)
+    for index in range(6):
+        ring.add(f"line {index}")
+    assert ring.as_list() == ["line 2", "line 3", "line 4", "line 5"], (
+        "the ring is not bounded by its capacity")
+    assert ring.base == 2 and ring.total == 6
+    assert ring.following(), "a fresh ring does not follow the tail"
+    assert ring.rows(2, 20) == ["line 4", "line 5"]
+
+    ring.scroll(-1, height=2)
+    assert not ring.following() and ring.back() > 0
+    assert ring.rows(2, 20) == ["line 3", "line 4"]
+
+    ring.scroll(-5, height=2)
+    assert ring.rows(2, 20) == ["line 2", "line 3"], "the view ran off the front"
+
+    ring.to_tail()
+    assert ring.following() and ring.rows(2, 20) == ["line 4", "line 5"]
+
+    # SCROLLED BACK IS FROZEN: new lines append past the window instead of pushing
+    # the text under the reader's eyes, and a line trimmed off the front pins the
+    # view to the oldest line still held rather than showing nothing.
+    ring.to_top()
+    ring.add("line 6")
+    ring.add("line 7")
+    assert ring.rows(2, 20) == ["line 4", "line 5"]
+    assert ring.rows(0, 20) == [] and ring.rows(2, 0) == []
+
+
+def test_a_long_line_wraps_inside_the_output_window() -> None:
+    """A stream line longer than the window wraps instead of losing its tail."""
+
+    ring = chat_surface.LineRing()
+    ring.add("x" * 25)
+    assert ring.rows(3, 10) == ["x" * 10, "x" * 10, "x" * 5]
+    assert ring.rows(2, 10) == ["x" * 10, "x" * 5], (
+        "a following view did not anchor on the wrapped TAIL of the line")
+    ring.add("")
+    assert ring.rows(2, 10) == ["x" * 5, ""], (
+        "a blank stream line is not drawn as a blank row")
+
+
+def test_the_box_edits_one_line_and_submits_it_on_enter() -> None:
+    """Keystrokes in, one line out — the whole mapping, with no terminal involved."""
+
+    box = chat_surface.TextBox()
+    for char in "hi there":
+        assert box.handle(ord(char)) is None, "a printable char submitted a line"
+    assert box.text == "hi there" and box.cursor == len("hi there")
+
+    box.handle(chat_surface.KEY_BACKSPACE[0])
+    assert box.text == "hi ther"
+    box.handle(chat_surface.KEY_LEFT)
+    box.handle(chat_surface.KEY_LEFT)
+    box.handle(ord("X"))
+    assert box.text == "hi thXer" and box.cursor == 6
+    box.handle(chat_surface.KEY_DC)
+    assert box.text == "hi thXr", "KEY_DC did not delete under the cursor"
+    box.handle(chat_surface.KEY_HOME)
+    box.handle(chat_surface.KEY_DC)
+    assert box.text == "i thXr", "Home/Del did not reach the front of the line"
+
+    assert box.handle(13) == "i thXr"
+    assert box.text == "", "Enter left the line in the box"
+    assert box.handle(10) is None, "an Enter on an empty line submitted something"
+
+    # A line wider than the window scrolls horizontally: the cursor stays visible.
+    box = chat_surface.TextBox()
+    for char in "0123456789":
+        box.handle(ord(char))
+    text, column = box.render(5)
+    assert (text, column) == ("6789", 4), (
+        f"the box's cursor fell outside the window: {text!r} at column {column}")
+
+
+def test_ctrl_c_clears_a_line_then_quits_and_ctrl_d_is_end_of_input() -> None:
+    """The chosen Ctrl-C: an editor key while typing, the loop's own quit when not."""
+
+    box = chat_surface.TextBox()
+    for char in "half a thought":
+        box.handle(ord(char))
+    assert box.handle(chat_surface.KEY_CTRL_C) is None
+    assert box.text == "", "Ctrl-C over text did not clear the line"
+    assert box.handle(chat_surface.KEY_CTRL_C) == ":quit", (
+        "Ctrl-C over an empty line is not the loop's own quit word")
+    assert box.handle(chat_surface.KEY_CTRL_D) == chat_surface._EOF, (
+        "Ctrl-D is not the reader's end-of-input sentinel")
+
+
+def test_a_typed_line_reaches_the_loop_only_through_the_inbox() -> None:
+    """Keystrokes become a LINE IN THE SAME INBOX the headless reader posts to."""
+
+    typed = "the effector takes CEN->EFFECTOR:CMD"
+    box = chat_surface.TextBox()
+    inbox: asyncio.Queue = asyncio.Queue()
+    for char in typed:
+        box.handle(ord(char))
+    line = box.handle(13)
+    assert line == typed
+    inbox.put_nowait(line)
+
+    with tempfile.TemporaryDirectory(prefix="aion-chat-box-") as directory:
+        session = _open(directory)
+        out = io.StringIO()
+        rc = asyncio.run(chat_surface.run_loop(session, inbox, ticks=2, tick_s=0.0,
+                                              out=out))
+    assert rc == 0
+    assert session.heard == 1
+    assert session.world.thalamus is not None
+    assert session.world.thalamus.crossed == 1, "the box's line was never heard"
+    assert "heard  ext-00001" in out.getvalue()
+
+
+def test_the_output_window_is_the_headless_stream() -> None:
+    """The window is a VIEW of the same bytes: the loop's semantics did not move.
+
+    Two sessions, same construction and same line: one prints to a StringIO as the
+    headless surface does, the other to the ring the window is drawn from. The
+    streams must agree, so the TUI cannot be a second implementation of the loop.
+    """
+
+    with tempfile.TemporaryDirectory(prefix="aion-chat-plain-") as directory:
+        _, stream, rc = _drive(directory, [LINE], ticks=4)
+    assert rc == 0
+
+    ring = chat_surface.LineRing()
+    redraws: list[int] = []
+    with tempfile.TemporaryDirectory(prefix="aion-chat-ring-") as directory:
+        session = _open(directory)
+        inbox: asyncio.Queue = asyncio.Queue()
+        inbox.put_nowait(LINE)
+        asyncio.run(chat_surface.run_loop(
+            session, inbox, ticks=4, tick_s=0.0,
+            out=chat_surface.RingIO(ring, lambda: redraws.append(1))))
+
+    assert redraws, "the ring was filled without ever asking the window to redraw"
+    window = "\n".join(ring.as_list()) + "\n"
+    # The closing block reads the wall clock, so the comparison ends where the clock
+    # starts: everything the loop PRINTED is compared, byte for byte.
+    assert window.split("\nclosing: ")[0] == stream.split("\nclosing: ")[0], (
+        "the output window is not the headless stream")
+    assert "voice" in window and window.count("gate=") == 4
+    assert ring.rows(3, 200) == ring.as_list()[-3:], (
+        "the window's last rows are not the tail of the stream")
+
+
+def test_a_dumb_terminal_never_engages_curses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MEASURED: $TERM is 'dumb' on this box's non-tty runs, and curses on a dumb
+    terminal draws nothing and dies on the first getch. So the auto-detect refuses,
+    and only an explicit ``--tui`` overrides it — which the surface then re-checks."""
+
+    monkeypatch.setenv("TERM", "dumb")
+    assert chat_surface._can_curses() is False
+    assert chat_surface._wants_tui(chat_surface.parse_args([])) is False
+
+    monkeypatch.setenv("TERM", "xterm")
+    # Under pytest, stdin/stdout are not a tty either: the auto-detect still says no.
+    assert chat_surface._can_curses() is False
+    assert chat_surface._wants_tui(chat_surface.parse_args([])) is False
+    assert chat_surface._wants_tui(chat_surface.parse_args(["--tui"])) is True
+    assert chat_surface._wants_tui(chat_surface.parse_args(["--no-tui"])) is False
+    assert chat_surface._wants_tui(
+        chat_surface.parse_args(["--tui", "--no-tui"])) is False, (
+        "the headless flag is not the last word")
+
+
+def _pty_session(argv: list[str], *, rows: int = 30, cols: int = 110,
+                 limit: float = 120.0) -> tuple[int, bytes]:
+    """Run the surface on a REAL pty (stdlib only) and return (rc, everything drawn).
+
+    The one thing a headless suite cannot see is the screen, so this is the only
+    way to claim the draw path ran and the terminal was handed back. It types
+    nothing: a keystroke race would make the claim a wall-clock assertion, and the
+    key→inbox→loop path is measured headlessly above.
+    """
+
+    import fcntl
+    import pty
+    import select
+    import struct
+    import termios
+
+    master, slave = pty.openpty()
+    fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    env = dict(os.environ, TERM="xterm", LANG="C.UTF-8")
+    process = subprocess.Popen([sys.executable, *argv], stdin=slave, stdout=slave,
+                              stderr=slave, env=env, cwd=str(AION),
+                              start_new_session=True, close_fds=True)
+    os.close(slave)
+    chunks: list[bytes] = []
+    deadline = time.monotonic() + limit
+
+    def pump(seconds: float) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            ready, _, _ = select.select([master], [], [], 0.1)
+            if not ready:
+                if process.poll() is not None:
+                    return
+                continue
+            try:
+                data = os.read(master, 65536)
+            except OSError:
+                return
+            if not data:
+                return
+            chunks.append(data)
+
+    try:
+        while process.poll() is None and time.monotonic() < deadline:
+            pump(0.5)
+        pump(0.2)                     # whatever the child wrote on its way out
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=10)
+            pytest.fail(f"the tty session never ended: {argv}")
+        return process.returncode, b"".join(chunks)
+    finally:
+        os.close(master)
+
+
+def test_a_tty_session_draws_both_windows_and_hands_the_terminal_back() -> None:
+    """THE ONE THING THE HEADLESS SUITE CANNOT SEE, on a real pty.
+
+    The child engages curses, draws the stream and the box, ends on its tick cap,
+    and — the claim that matters most — calls ``endwin``: the terminal is handed
+    back (the alt-screen exit is in the bytes) rather than left in curses mode.
+    """
+
+    rc, drawn = _pty_session([str(AION / "real" / "chat.py"), "--tui", "--no-ingest",
+                              "--ticks", "3", "--tick-s", "0"])
+    assert rc == 0, f"the TUI exited {rc}: {drawn[-800:]!r}"
+    text = drawn.decode("utf-8", "replace")
+    assert "t0000  gate=" in text, f"the output window never drew the stream: {text[:600]!r}"
+    assert "listening;" in text, "the banner is not the screen's first content"
+    assert "up/down scroll" in text, "the input window's hint was not drawn"
+    assert "-- following the loop --" in text, "the rule above the box was not drawn"
+    assert b"\x1b[?1049l" in drawn, (
+        "no alt-screen exit: the terminal was left in curses mode")
+
