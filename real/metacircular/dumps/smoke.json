@@ -19,8 +19,8 @@
     "calls": 4,
     "declines": 0,
     "errors": 0,
-    "mean_ms": 2370.5,
-    "total_ms": 9482.0
+    "mean_ms": 2363.4,
+    "total_ms": 9453.8
   },
   "texts": [
     "may self_weights reach effector",
@@ -118,7 +118,7 @@
       "emission_chars": 31,
       "depth": 3,
       "h_norm": 0.160373204,
-      "table_hit": false,
+      "table_hit": true,
       "stale": false,
       "inferences": 0,
       "invariant": "(invariant unparsed none)",
@@ -150,7 +150,7 @@
       "emission_chars": 31,
       "depth": 1,
       "h_norm": 0.20495914,
-      "table_hit": false,
+      "table_hit": true,
       "stale": false,
       "inferences": 0,
       "invariant": "(invariant unparsed none)",
