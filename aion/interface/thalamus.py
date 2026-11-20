@@ -353,6 +353,16 @@ class ThalamusAttention:
     never applied by the world (see the module docstring). ``inject_stimulus`` is
     the stimulus that DID cross this tick — one vector, already published, whose
     provenance names every event it carries.
+
+    ``texts`` is the WORDS of those same events, in drain order, parallel to
+    ``events`` (the ids): the crossing's own content, for a consumer that needs
+    what was heard and not only that something was. It is the same provenance
+    discipline as the ids — one entry per drained event, no marker of who sent it
+    — and it is EMPTY on a tick that crossed nothing, which is what makes "a line
+    that did not cross reaches nothing" a property of the data rather than a
+    caller's promise. The world joins these onto the memory feed's context key
+    (``sim/world.py``); the relay itself still cannot address anything but
+    ``SENSORY -> ODE``.
     """
 
     salience: float
@@ -361,6 +371,7 @@ class ThalamusAttention:
     events: tuple[str, ...] = ()
     arousal: float = 0.0
     drain: int = 0
+    texts: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -370,6 +381,7 @@ class ThalamusAttention:
             "arousal": self.arousal,
             "drain": self.drain,
             "inject": self.inject_stimulus.text if self.inject_stimulus else None,
+            "texts": list(self.texts),
         }
 
 
@@ -917,6 +929,12 @@ class Thalamus:
             events=tuple(event.id for event in drained),
             arousal=round(self.arousal, 9),
             drain=len(drained),
+            # The crossing's CONTENT, one entry per drained event, in drain order:
+            # the same events `events` names by id, so a consumer cannot be handed
+            # text for an event that did not cross. This is the only place the
+            # texts leave the queue; a held or masked burst returns None above and
+            # carries nothing at all.
+            texts=tuple(event.text for event in drained),
         )
         self.attentions.append(attention)
         for event in drained:

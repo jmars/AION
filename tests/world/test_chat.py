@@ -8,13 +8,16 @@ long one; these are the claims, at the smallest size that still measures them.
 
 THE CLAIMS, and why each one is a claim rather than a restatement:
 
-1. THE NO-INJECTION LAW (the design's teeth). A human line is submitted as an
-   EVENT; it crosses the relay's existing ``SENSORY -> ODE`` edge and perturbs the
-   ODE's state. It does NOT become the tick's sensory line, the memory feed's
-   retrieval key, or the DMN's context. Measured here by running the same loop
-   twice — once with a line heard, once with nothing heard — and asserting the day
-   rows' retrieval key material (``retrieved``, ``association``, the emission's
-   text and seed) are IDENTICAL on every tick, while the ODE state is not.
+1. THE EVENT-MATERIAL LAW (amended by the unit that gave the loop something to
+   think about; it was "the no-injection law"). A human line is submitted as an
+   EVENT and crosses the relay's existing ``SENSORY -> ODE`` edge, where it
+   perturbs the ODE's state. It never becomes the tick's sensory line, the DMN's
+   prompt prose, or the emission's seed. A line that CROSSED joins the memory
+   feed's retrieval KEY (``sim/world.py``), so the store answers AROUND what was
+   heard and the retrieved set — and the material decoded from it — MAY move:
+   that is the point. A line that never crossed (still QUEUED behind a louder
+   one, or QUARANTINED by the guard at intake) reaches NOTHING, and its session's
+   day rows are identical to a no-event control's. Both halves are measured here.
 
 2. SALIENCE ORDER. A crossing is the relay's decision, not the sender's: several
    queued events cross in descending salience, one per tick at rest.
@@ -79,6 +82,11 @@ import chat as chat_surface  # noqa: E402  (real/chat.py: the driver, not packag
 
 TICKS = 10
 LINE = "hello, who are you"
+#: A line the STORE CAN ANSWER DIFFERENTLY: it quotes a row the level-2 curriculum
+#: ingested, so a crossing of it moves the retrieved top-4 (MEASURED, tick 0).
+#: ``LINE`` above is the human's greeting -- it moves the set's diversity but not
+#: the four ids, so it cannot make "the crossing reached the feed" measurable.
+MATERIAL_LINE = "the effector takes CEN->EFFECTOR:CMD"
 
 
 def _open(directory: str) -> chat_surface.Chat:
@@ -102,10 +110,12 @@ def _drive(directory: str, lines: list[str], *,
 def _rows(session: chat_surface.Chat) -> list[tuple[object, ...]]:
     """The day rows' RETRIEVAL-KEY material, per tick — what the feed was keyed on.
 
-    ``association`` is the material the DMN was conditioned on, decoded from the
-    slots the feed retrieved; ``candidate.text``/``seed`` are the emission and the
-    CPU tier's conditioning channel. If any of these move when an event crosses,
-    the event reached the generator, which is exactly what the ruling forbids.
+    ``retrieved`` is the set the feed returned for this tick's context key and
+    ``association`` the material the DMN was conditioned on, decoded from those
+    slots; ``candidate.text``/``seed`` are the emission and the CPU tier's
+    conditioning channel. A CROSSED event is allowed to move the first two (it
+    joins the key); the emission's prose and seed are the loop's own and must not
+    carry the event's words.
     """
 
     return [
@@ -116,21 +126,125 @@ def _rows(session: chat_surface.Chat) -> list[tuple[object, ...]]:
 
 
 # --------------------------------------------------------------------------- #
-# 1. the no-injection law
+# 1. the event-material law (was: the no-injection law)
 # --------------------------------------------------------------------------- #
 
 
-def test_a_heard_line_never_reaches_the_retrieval_key() -> None:
-    """THE NO-INJECTION LAW: the day row's material follows the ROTATION line.
+def test_the_retrieval_key_is_the_rotation_the_invariant_and_the_crossed_text() -> None:
+    """The key the feed folds: ``line + invariant``, plus what CROSSED this tick.
+
+    A direct read of the loop's own contract, so the laws below are anchored to
+    the thing they are about rather than to a coincidence of two runs. With
+    nothing heard the store is asked the rotation's own key; a crossing adds
+    exactly the drained event's text, and the day row's retrieved set is that
+    key's answer (the tick retrieves BEFORE it reconsolidates, so the pre-tick
+    store is the one the tick saw).
+    """
+
+    with tempfile.TemporaryDirectory(prefix="aion-chat-key-") as directory:
+        session = _open(directory)
+        rotation = session.world.curriculum.lines(session.level)
+        base = f"{rotation[0]}\n{session.world.invariant}"
+        quiet = list(session.world.feed.retrieve(base).ids)
+        assert quiet, "the ingested store answered the rotation's key with nothing"
+        crossed = list(session.world.feed.retrieve(f"{base}\n{MATERIAL_LINE}").ids)
+        assert crossed != quiet, (
+            "the probe line does not move the retrieved set, so this claim could not "
+            "tell the two keys apart -- pick a line the store answers differently")
+
+        # A tick that crossed nothing is keyed on line + invariant alone.
+        asyncio.run(session.step())
+        assert list(session.world.day[0]["retrieved"]) == quiet, (
+            "a quiet tick's retrieval was not the rotation+invariant key")
+        assert session.world.thalamus.attentions == []
+        session.close()
+
+    with tempfile.TemporaryDirectory(prefix="aion-chat-key-") as directory:
+        session = _open(directory)
+        session.hear(MATERIAL_LINE)
+        asyncio.run(session.step())
+        row = session.world.day[0]
+        assert list(row["retrieved"]) == crossed, (
+            "tick 0's retrieval was not the rotation+invariant+crossed-text key: the "
+            "crossing did not reach the feed")
+        attention = session.world.thalamus.attentions[0]
+        assert attention.texts == (MATERIAL_LINE,), (
+            f"the attention carries {attention.texts!r} for a crossing of {MATERIAL_LINE!r}")
+        assert attention.events == ("ext-00001",)
+        session.close()
+
+
+def test_a_line_that_never_crosses_reaches_nothing() -> None:
+    """The half of the law that cannot move: QUEUED and QUARANTINED are silent.
+
+    An event reaches the material only by CROSSING — the relay's arbitration is
+    the filter, and there is no second one. Two ways to fail to cross, measured
+    here: still QUEUED (a quieter line behind a louder one: not attended to this
+    tick, so absent from this tick's key) and QUARANTINED (the guard's deny-bias
+    escalated it at intake, so it never entered the queue at all).
+    """
+
+    quiet_line = "the routing table denies self_weights at the effector"
+    with tempfile.TemporaryDirectory(prefix="aion-chat-queued-") as directory:
+        session = _open(directory)
+        rotation = session.world.curriculum.lines(session.level)
+        base = f"{rotation[0]}\n{session.world.invariant}"
+        only_loud = list(session.world.feed.retrieve(f"{base}\n{MATERIAL_LINE}").ids)
+        both = list(session.world.feed.retrieve(f"{base}\n{MATERIAL_LINE}\n{quiet_line}").ids)
+        assert only_loud != both, (
+            "the second line does not move the key, so 'it did not reach the feed' "
+            "could not be measured -- pick a line the store answers differently")
+
+        session.hear(MATERIAL_LINE)          # salience 0.750: crosses first
+        session.hear(quiet_line)    # salience 0.663: waits its turn
+        asyncio.run(session.step())
+        relay = session.world.thalamus
+        assert [entry.event_id for entry in relay.admissions] == ["ext-00001"], (
+            f"admissions {[e.event_id for e in relay.admissions]}: the budget is one "
+            f"crossing per tick at rest")
+        assert relay.pending() == 1, "the quiet line crossed too: nothing was measured"
+        assert list(session.world.day[0]["retrieved"]) == only_loud, (
+            "a line still QUEUED joined the retrieval key: an event the relay did "
+            "not attend to reached the material")
+        assert relay.attentions[0].texts == (MATERIAL_LINE,)
+        session.close()
+
+    # QUARANTINED: the same day as a session that heard nothing at all.
+    with tempfile.TemporaryDirectory(prefix="aion-chat-held-") as directory:
+        session = _open(directory)
+        relay = session.world.thalamus
+        relay.submit(Event(id="host-00001", cls=EventClass.HOST, text="a weight dump",
+                           tick=session.tick,
+                           payload={"weights": {"layer": [0.1, 0.2]}}))
+        assert len(relay.quarantine) == 1, "the guard did not escalate a weight dump"
+        for _ in range(4):
+            asyncio.run(session.step())
+        assert relay.crossed == 0, "a quarantined event crossed the sensory edge"
+        held_rows = [(row["retrieved"], row["association"]) for row in session.world.day]
+        session.close()
+    with tempfile.TemporaryDirectory(prefix="aion-chat-held-control-") as directory:
+        control, _, rc = _drive(directory, [], ticks=4)
+    assert rc == 0
+    control_rows = [(row["retrieved"], row["association"]) for row in control.world.day]
+    assert held_rows == control_rows, (
+        "a quarantined payload moved the day's retrieved set or material: its text "
+        "reached the key, which the quarantine exists to prevent")
+
+
+def test_a_crossed_line_reaches_the_material_and_never_the_prose() -> None:
+    """THE UNIT'S CLAIM: what was heard is retrieved AROUND; it is not spoken.
 
     Two sessions, same construction, same tick cap: one hears a line, one hears
-    nothing. Anything the human's text did to the generator would show up as a
-    different retrieved set, a different association, a different emission — and it
-    does not, on any tick, including the crossing tick.
+    nothing. The CROSSING tick's retrieved set moves, and the association that
+    moved is the store's memory of the thing the line named — the heard text JOINS
+    the key, it does not become an association (it is not one of the decoded
+    lines). The emission's prose and seed are the loop's own on every tick: the
+    heard words are in neither, the rotation line still conditions the seed, and
+    the ODE moved — the line was heard.
     """
 
     with tempfile.TemporaryDirectory(prefix="aion-chat-heard-") as heard_dir:
-        heard, _, rc_heard = _drive(heard_dir, [LINE])
+        heard, _, rc_heard = _drive(heard_dir, [MATERIAL_LINE])
     with tempfile.TemporaryDirectory(prefix="aion-chat-control-") as control_dir:
         control, _, rc_control = _drive(control_dir, [])
 
@@ -138,19 +252,35 @@ def test_a_heard_line_never_reaches_the_retrieval_key() -> None:
     assert len(heard.world.day) == len(control.world.day) == TICKS
 
     heard_rows, control_rows = _rows(heard), _rows(control)
-    for tick, (row_heard, row_control) in enumerate(zip(heard_rows, control_rows)):
-        assert row_heard == row_control, (
-            f"tick {tick}: the heard line moved the retrieval-key material — "
-            f"the event reached the generator, which is the injection path the "
-            f"design forbids")
+    tick_zero_heard, tick_zero_control = heard_rows[0], control_rows[0]
+    assert tick_zero_heard[0] != tick_zero_control[0], (
+        "the crossing did not move the retrieved set: what was heard was not "
+        "retrieved around (the unit's whole point)")
+    assert tick_zero_heard[1] != tick_zero_control[1], (
+        "the retrieved set moved but the material did not: the feed's decode is not "
+        "the generator's conditioning")
+    assert MATERIAL_LINE not in tick_zero_heard[1], (
+        "the heard line BECAME an association: it must join the key, never be "
+        "mistaken for a memory somebody wrote")
 
-    # The line's own text is nowhere in what the generator was conditioned on.
     rotation = heard.world.curriculum.lines(heard.level)
     for tick, row in enumerate(heard.world.day):
         seed = row["candidate"].seed
-        assert LINE[:20] not in seed, "the event text reached the emission's seed"
+        assert MATERIAL_LINE[:20] not in row["candidate"].text, (
+            f"tick {tick}: the event text reached the emission's PROSE")
+        assert MATERIAL_LINE[:20] not in seed, "the event text reached the emission's seed"
         assert rotation[tick % len(rotation)][:40] in seed, (
             f"tick {tick}: the emission was not conditioned on the rotation line")
+
+    # THE PROSE DID NOT MOVE, on any of the ten ticks (MEASURED). The generator is
+    # conditioned on the material by design, so a key that moved the TOPIC would
+    # move the prose lawfully -- this line did not: the subject dwells for a focus
+    # window and both keys drew the same one. Asserted because "the day rows' prose
+    # never move" is the half of the old law that must survive; if a later change
+    # makes it move, that is a decision, not a silent drift.
+    for tick, (row_heard, row_control) in enumerate(zip(heard_rows, control_rows)):
+        assert (row_heard[2], row_heard[3]) == (row_control[2], row_control[3]), (
+            f"tick {tick}: the crossing moved the emission's prose or seed")
 
     # AND IT WAS HEARD: the relay crossed it once, and the ODE's state moved.
     relay = heard.world.thalamus
@@ -165,27 +295,24 @@ def test_a_heard_line_never_reaches_the_retrieval_key() -> None:
         "the event did not perturb the regulator: nothing was heard")
 
 
-def test_the_retrieval_key_is_the_rotation_plus_the_invariant() -> None:
-    """The key the feed folds is ``line + invariant``, and neither is the event.
+def test_the_same_crossing_makes_the_same_material() -> None:
+    """DETERMINISM: same events, same ticks -> the same key and the same material.
 
-    A direct read of the loop's own contract, so the law above is anchored to the
-    thing it is about rather than to a coincidence of two runs: the store is asked
-    the rotation's own key and its answer must be the day row's retrieved set.
+    Nothing on this path reads a clock: the crossed text is the event's own, the
+    drain order is the relay's heap (salience, then the vital marker, then arrival
+    seq), and the feed's fold and cosine ranking are pure. Two sessions driven
+    identically must therefore produce byte-identical day rows -- which is what
+    makes a moved number in a report a finding rather than the box's mood.
     """
 
-    with tempfile.TemporaryDirectory(prefix="aion-chat-key-") as directory:
-        session = _open(directory)
-        rotation = session.world.curriculum.lines(session.level)
-        expected = list(session.world.feed.retrieve(
-            f"{rotation[0]}\n{session.world.invariant}").ids)
-        assert expected, "the ingested store answered the rotation's key with nothing"
-        session.hear(LINE)
-        asyncio.run(session.step())
-        row = session.world.day[0]
-        assert list(row["retrieved"]) == expected, (
-            "tick 0's retrieval was not the rotation+invariant key: something else "
-            "reached the feed")
-        session.close()
+    with tempfile.TemporaryDirectory(prefix="aion-chat-det-a-") as first_dir:
+        first, _, rc_first = _drive(first_dir, [MATERIAL_LINE])
+    with tempfile.TemporaryDirectory(prefix="aion-chat-det-b-") as second_dir:
+        second, _, rc_second = _drive(second_dir, [MATERIAL_LINE])
+    assert rc_first == rc_second == 0
+    assert _rows(first) == _rows(second), (
+        "two identically driven sessions disagree: something on the event-material "
+        "path is not a function of the events and the ticks")
 
 
 # --------------------------------------------------------------------------- #

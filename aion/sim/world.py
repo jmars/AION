@@ -1119,7 +1119,35 @@ class World:
         #    and the decoded hits are the association material the generator is
         #    conditioned on. The key is the same fold the store was written with,
         #    so a slot the curriculum ingested is a slot this tick can find.
+        #
+        #    THE CROSSING'S WORDS JOIN THE KEY (the event-material unit). What the
+        #    relay DRAINED this tick -- and only that -- is a co-equal strand of the
+        #    context, so the store answers AROUND what the loop just heard: the
+        #    material stays store-derived (a slot somebody actually wrote), which is
+        #    why the seam is the KEY and not the material. Appending the text to
+        #    ``retrieval.material()`` would put words that were never written into
+        #    the context the generator is conditioned on -- that IS the injection
+        #    the design forbids, dressed as association.
+        #
+        #    MEASURED, CPU tier, level 2, one heard line ("the effector takes
+        #    CEN->EFFECTOR:CMD"), tick 0 -- the same session with and without the
+        #    crossing. THE KEY SEAM: retrieved ('L2-0-0002', 'L2-0-0027',
+        #    'L2-0-0046', 'L2-0-0048') -> ('L2-0-0002', 'L2-0-0027', 'L2-0-0046',
+        #    'L2-0-0012'), diversity 0.2631 -> 0.1180, and the 4th association
+        #    becomes the memory that carries the row the line quoted ("| `effector`
+        #    | `CEN->EFFECTOR:CMD` |") -- what was heard retrieved what is known
+        #    about it. THE MATERIAL SEAM (the retrieved set plus the heard text
+        #    appended): the retrieved set is byte-identical (same four ids, same
+        #    0.2631) and only the conditioning prose gains a line, so nothing is
+        #    recalled AROUND the event -- it is pasted in front of the generator.
+        #    BOTH would do the key's work and then re-say it. THE EMISSION'S PROSE
+        #    did not move on this tick either (the topic is held per focus window
+        #    and both keys drew the same subject): what moved is the recalled set.
+        #    A QUEUED (uncrossed) event contributes nothing: ``attention`` is None
+        #    on a held/masked tick and its ``texts`` are empty otherwise.
         feed_context = f"{line}\n{self.invariant}"
+        if attention is not None and attention.texts:
+            feed_context = "\n".join((feed_context, *attention.texts))
         retrieval = self.feed.retrieve(feed_context) if self.feed is not None else None
         candidate_env = self._candidate(tick, epoch, ts, retrieval)
         candidate = candidate_env.payload
