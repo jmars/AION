@@ -431,6 +431,7 @@ class Chat:
             f"{getattr(world.executor, 'refusals', 0)} refused (the journal is a "
             f"bounded ring)",
             f"  renderer: {world.renderer.summary()}",
+            f"  subjects: {_dmn_subjects(world)}",
             f"  wall: {time.monotonic() - self.opened_s:.1f}s since the session "
             f"opened (a clock reading, printed and never asserted)",
         ]
@@ -466,6 +467,27 @@ class Chat:
 # --------------------------------------------------------------------------- #
 # The loop
 # --------------------------------------------------------------------------- #
+
+
+def _dmn_subjects(world: Any) -> str:
+    """The working-set summary for ``:status`` — one line, both tiers.
+
+    A driven seam (CPU or live) reports its working set; a fixture workload has
+    no seam summary and is named as such (it is measurement infrastructure, not
+    the agent's diet).
+    """
+
+    summary = getattr(world.seeded_dmn, "summary", None)
+    if summary is None:
+        return "fixture workload (no working set)"
+    try:
+        ws = summary().get("working_set", {})
+    except Exception:  # noqa: BLE001 - a bad summary must not break :status
+        return "unreadable"
+    if not ws:
+        return "no working-set summary"
+    return f"{ws.get('held', 0)} held, {ws.get('admitted', 0)} admitted, " \
+           f"{ws.get('emitted', 0)} emitted, own-tail {ws.get('own_tail', 0.0):.3f}"
 
 
 def _drain(inbox: Any) -> list[str]:

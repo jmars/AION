@@ -841,28 +841,7 @@ class DrivenDmn:
         if image is not None:
             self.images.append(str(getattr(image, "id", image)))
         seed = f"(driven-dmn {self.seed} {tick}: {best.source})"
-        # THE TAIL (§1's third source, and SINGULAR: "the loop's own LAST emission").
-        # It is a scored subject like any other -- a subject that is never scored is
-        # dead weight in the pool, and MEASURED it crowded the set until nothing
-        # cleared the threshold and a drain series went silent for good. It carries
-        # the gain of what it answered, DECAYED once (``asked=1``: this subject has
-        # just been said), so the loop can return to it and the return weakens.
-        # The previous tail is replaced, not accumulated: the set is for subjects, not
-        # for the loop's own echoes.
-        self.subjects.entries = [entry for entry in self.subjects.entries
-                                 if entry.source != "emission"]
-        tail = self._prepare(
-            Subject(source="emission", text=text, epoch=epoch, asked=1,
-                    novelty=best.novelty, uncertainty=best.uncertainty), tick)
-        if best.addressed:
-            # A speaker is NOT consumed: the person is the working set's warm center
-            # (§9 step 5) and the next question about them is the next in the bank.
-            self.subjects.replace(best, asked=best.asked + 1)
-        else:
-            self.subjects.drop(best)
-        self.subjects.entries.append(tail)
-        while len(self.subjects.entries) > self.subjects.capacity:
-            self.subjects.entries.pop(0)
+        self.hold_tail(best, text, tick, epoch=epoch)
         self._last_emit = tick
         self.stats["emitted"] += 1
         return build_envelope(
@@ -872,6 +851,63 @@ class DrivenDmn:
             id=f"dmn-{self.level}-{tick:06d}",
             ts=float(tick), epoch=int(epoch), producer=f"driven-dmn:{self.seed}",
         )
+
+    def hold_tail(self, best: Subject, text: str, tick: int, *,
+                  epoch: int = 0) -> Subject:
+        """The emission's AFTERMATH: consume the asked subject, install the TAIL.
+
+        THE TAIL (§1's third source, and SINGULAR: "the loop's own LAST emission").
+        It is a scored subject like any other -- a subject that is never scored is
+        dead weight in the pool, and MEASURED it crowded the set until nothing
+        cleared the threshold and a drain series went silent for good. It carries
+        the gain of what it answered, DECAYED once (``asked=1``: this subject has
+        just been said), so the loop can return to it and the return weakens.
+        The previous tail is replaced, not accumulated: the set is for subjects, not
+        for the loop's own echoes.
+
+        ONE implementation, two tiers: the CPU tier hands over the template's text
+        and the LIVE tier (``real/metacircular/live_dmn.LiveSeededDmn``) hands over
+        the seat's prose -- the tail is "the loop's own last emission" either way,
+        and the rule that it is singular and scored belongs to neither tier alone.
+        """
+
+        tail = self._prepare(
+            Subject(source="emission", text=text, epoch=epoch, asked=1,
+                    novelty=best.novelty, uncertainty=best.uncertainty), tick)
+        if best.addressed:
+            # A speaker is NOT consumed: the person is the working set's warm center
+            # (§9 step 5) and the next question about them is the next in the bank.
+            self.subjects.replace(best, asked=best.asked + 1)
+        else:
+            self.subjects.drop(best)
+        self.subjects.entries = [entry for entry in self.subjects.entries
+                                 if entry.source != "emission"]
+        self.subjects.entries.append(tail)
+        while len(self.subjects.entries) > self.subjects.capacity:
+            self.subjects.entries.pop(0)
+        return tail
+
+    def summary(self) -> dict[str, Any]:
+        """The working set's own numbers — the same shape the live seam reports.
+
+        One seam contract, both tiers: ``:status`` prints this dict's
+        ``working_set`` entry, and a CPU session and a live session report the
+        same fields (the live seam wraps this class, so its summary carries
+        these plus the seat's own).
+        """
+
+        return {
+            "working_set": {
+                "held": len(self.subjects.entries),
+                "observes": int(self.stats.get("observes", 0)),
+                "admitted": len(self.subjects.admitted),
+                "emitted": int(self.stats.get("emitted", 0)),
+                "addressed": int(self.stats.get("addressed", 0)),
+                "silent_threshold": int(self.stats.get("silent_threshold", 0)),
+                "silent_empty": int(self.stats.get("silent_empty", 0)),
+                "own_tail": self.subjects.own_tail_fraction(),
+            },
+        }
 
     def remember(self, text: str, *, source: str = "goal", epoch: int = 0,
                  tick: int = 0, arousal: float = 1.0) -> Subject | None:
