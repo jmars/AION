@@ -136,10 +136,6 @@ def cen_invariant(answer_bindings: dict[str, str], tick: int) -> str:
     return f"(invariant {bound})"
 
 
-def cen_cmd(tick: int) -> str:
-    return f"(emit slot-{tick % 128})"
-
-
 def render_text(invariant: str) -> str:
     return f"The loop settled on {invariant}."
 
@@ -354,17 +350,6 @@ class StubWorld:
                 ts=ts,
                 epoch=epoch,
             )
-
-        # 9. CEN -> EFFECTOR: a guarded klambda command
-        await self._pub(
-            "effector",
-            kind=Kind.CMD,
-            payload={"sexpr": cen_cmd(tick)},
-            src=Node.CEN,
-            dst=Node.EFFECTOR,
-            ts=ts,
-            epoch=epoch,
-        )
 
         if self.telemetry is not None:
             self.telemetry.record_tick(
@@ -1217,10 +1202,6 @@ class World:
             await self._pub(
                 "cen_out", kind=Kind.INVARIANT, payload={"sexpr": invariant}, src=Node.CEN,
                 dst=Node.DMN, ts=ts, epoch=epoch, declared=GuardTag.INVARIANT,
-            )
-            await self._pub(
-                "cen_out", kind=Kind.CMD, payload={"sexpr": cmd}, src=Node.CEN,
-                dst=Node.EFFECTOR, ts=ts, epoch=epoch,
             )
             # THE TIMER INTAKE (#20). A deferred Cmd is DATA -- "(after-ticks N)" /
             # "(defer-to-tick T)" -- and the relay is what turns it into a TIMER

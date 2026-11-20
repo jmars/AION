@@ -66,23 +66,66 @@ process, ONE screen, TWO DRAWN WINDOWS. The OUTPUT window is a scrollable view o
 a bounded ring of exactly the lines this loop prints — the same lines, in the same
 order, at the same cadence, because the loop is not re-implemented for the screen:
 ``run_loop``'s ``out`` is a ``RingIO`` (a ``TextIO`` over the ring) whose write
-ends in one repaint, and the headless path passes ``sys.stdout`` or a ``StringIO``
-and never constructs it. The INPUT window is a ``TextBox`` — a hand-rolled editor
-over ``getch`` codes, not ``curses.textpad``, because the box is where a keystroke
-becomes a LINE FOR THE SAME INBOX the daemon reader posts to, and that mapping has
-to be testable without a terminal. The keyboard is polled (``nodelay`` ``getch``, a
-task in the loop's own event loop): no second thread, no lock, and every curses
-call stays on the main thread; the loop never waits for a keystroke. Ctrl-C is the
-BOX's key — ``raw`` mode means it is never a signal, so no keystroke can interrupt
-the loop: over TEXT it clears the line, over an EMPTY line it returns ``:quit``
-through the inbox. Ctrl-D is ``_EOF``, the reader's own end-of-input. ``endwin``
-runs on every exit path, and a dumb terminal never engages curses at all.
+ends in one repaint request, and the headless path passes ``sys.stdout`` or a
+``StringIO`` and never constructs it. The INPUT window is a ``TextBox`` — a
+hand-rolled editor over ``getch`` codes, not ``curses.textpad``, because the box is
+where a keystroke becomes a LINE FOR THE SAME INBOX the daemon reader posts to, and
+that mapping has to be testable without a terminal. Ctrl-C is the BOX's key —
+``raw`` mode means it is never a signal, so no keystroke can interrupt the loop:
+over TEXT it clears the line, over an EMPTY line it returns ``:quit`` through the
+inbox. Ctrl-D is ``_EOF``, the reader's own end-of-input. ``endwin`` runs on every
+exit path, and a dumb terminal never engages curses at all.
+
+THE THREAD BOUNDARY (why the screen has a worker at all). A live tick is not a
+tick of this process's own time: the seats are called SYNCHRONOUSLY inside it
+(``dmn/generator.py``'s ``urllib.request.urlopen``, ``cen/translate.py``'s the
+same), so one tick holds its thread for the whole seat round-trip — tens of
+seconds by MEASUREMENT on the live tier. A key poll on that same thread starves:
+the screen freezes, the terminal buffers the keys, and they arrive in one flush
+when the tick returns. So the WORLD moves to a worker thread with its own event
+loop, and curses stays where curses must be: the main thread.
+
+  * THE WORKER THREAD (``_world_worker``) runs the WHOLE drive on one loop —
+    drain the inbox (a plain ``queue.Queue``: the thread boundary), handle
+    commands and ``Chat.hear`` (the submit), then ONE ``await world.tick(n)``,
+    then print. EVERY thalamus/relay mutation happens here, submit AND pump
+    alike: ``hear`` and ``tick`` are serial on one loop, exactly as they are
+    headless. A ``to_thread(just-the-tick)`` would run the pump on a second
+    thread beside a submit on the first and race the relay's heap, so the
+    boundary is drawn around the entire drive, not around the tick.
+  * CURSES IS MAIN-ONLY: the key poll and every draw. ``Tui.draw`` asserts it
+    (``threading.get_ident`` against the thread that built the object), so a
+    draw from the worker is a loud error rather than a corrupted terminal.
+  * THE RING IS MARSHALLED. ``RingIO.write`` is called from the WORKER: it
+    appends under the ring's own lock and asks the main loop to repaint
+    (``call_soon_threadsafe``). The main thread's screen task performs the draw.
+  * THE EXIT HANDSHAKE. ``:quit`` posts to the inbox; the worker finishes its
+    CURRENT tick (state is never interrupted mid-tick), closes the world with the
+    residue check, prints the closing block, and sets a done event on the main
+    loop; the main thread draws the last frame, ``endwin``s and returns. A
+    SIGINT/SIGTERM handler is the same path — it posts ``:quit`` and nothing
+    else, so the in-flight tick still completes (rc 130 says a signal asked).
+    A worker exception is carried to the main thread and re-raised there, after
+    ``endwin``.
+
+THE HEADLESS PATH DOES NOT MOVE. ``repl`` keeps today's shape — one loop on the
+main thread, the reader as a daemon thread posting into an ``asyncio.Queue`` —
+because a pipe has no screen to keep responsive and its bytes are what the gates
+and the tests read. The loop itself is the same ``run_loop`` in both drivers;
+only the queue and the thread it runs on differ. (``--live`` HEADLESS is the one
+place the old blocking shape still bites, honestly: between prints the process is
+inside a seat call and cannot be typed into. Nobody types into a pipe, and it is
+not a gate case.)
 
 WHAT IS NOT MEASURED HERE. The drawn frame is not: ``pytest tests/world/test_chat.py``
-drives the ring, the box, the ring-fills-exactly-the-stream claim and the
-dumb-terminal refusal headlessly, plus ONE pty test (stdlib ``pty``) that claims
-the draw path ran and the terminal was handed back. What the eyes see between
-those claims — colours, flicker, a resize mid-burst — is the human's to judge.
+drives the ring, the box, the ring-fills-exactly-the-stream claim, the marshalling,
+the thread ownership and the dumb-terminal refusal headlessly, plus TWO pty tests
+(stdlib ``pty``) against a real terminal: one claims the draw path ran and the
+terminal was handed back, the other claims — against a SLOW FAKE SEAT, an HTTP
+server that sleeps seconds per request — that a key echoes within ~2*KEY_POLL_S
+while a tick is in flight and that ``:quit`` during such a tick lands after it and
+exits 0. What the eyes see between those claims — colours, flicker, a resize
+mid-burst — is the human's to judge.
 
 TWO TIERS. default = the CPU tier: fixture seats, deterministic, no network, no
 GPU, no model — the same scripted inputs give the same outputs, which is what
@@ -121,6 +164,7 @@ import argparse
 import asyncio
 import io
 import os
+import queue
 import signal
 import sys
 import tempfile
@@ -128,7 +172,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Sequence, TextIO
+from typing import Any, Callable, Iterable, Sequence, TextIO
 
 try:                                  # the TUI's one dependency; the headless path
     import curses                     # never touches it
@@ -410,14 +454,19 @@ class Chat:
 # --------------------------------------------------------------------------- #
 
 
-def _drain(inbox: asyncio.Queue) -> list[str]:
-    """Everything the inbox holds right now — the thread boundary, consumed here."""
+def _drain(inbox: Any) -> list[str]:
+    """Everything the inbox holds right now — the thread boundary, consumed here.
+
+    ONE drain for both drivers: the headless surface's ``asyncio.Queue`` and the
+    TUI's plain ``queue.Queue`` (the worker thread's intake) answer the same
+    ``get_nowait`` and differ only in which exception says "empty now".
+    """
 
     out: list[str] = []
     while True:
         try:
             out.append(inbox.get_nowait())
-        except asyncio.QueueEmpty:
+        except (asyncio.QueueEmpty, queue.Empty):
             return out
 
 
@@ -450,7 +499,7 @@ def _command(chat: Chat, word: str, out: TextIO) -> bool:
     return False
 
 
-async def run_loop(chat: Chat, inbox: asyncio.Queue, *, ticks: int | None = None,
+async def run_loop(chat: Chat, inbox: Any, *, ticks: int | None = None,
                    tick_s: float = 0.0, verbosity: str = "compact",
                    out: TextIO = sys.stdout) -> int:
     """THE LOOP. One iteration = at most one tick, then pace; never waits on input.
@@ -458,6 +507,11 @@ async def run_loop(chat: Chat, inbox: asyncio.Queue, *, ticks: int | None = None
     ``ticks`` caps the iteration count for a scripted or headless run (None = until
     ``:quit``); ``tick_s`` is the print cadence — ``0.0`` in the gate, so the loop's
     pacing is never a test's clock.
+
+    ``inbox`` is an ``asyncio.Queue`` on the headless surface (the daemon reader
+    posts into it from outside) or a plain ``queue.Queue`` on the TUI's worker
+    thread. It is the same loop either way; ``_drain`` is the one place that knows
+    the difference, and the loop never awaits the inbox.
     """
 
     while ticks is None or chat.tick < ticks:
@@ -524,11 +578,13 @@ def _reader(loop: asyncio.AbstractEventLoop, inbox: asyncio.Queue) -> None:
         _post(loop, inbox, line)
 
 
-def repl(chat: Chat, inbox: asyncio.Queue, *, ticks: int | None = None,
+def repl(chat: Chat, inbox: asyncio.Queue | None = None, *, ticks: int | None = None,
          tick_s: float = 0.0, verbosity: str = "compact",
          out: TextIO = sys.stdout) -> int:
     """Run the loop over a live stdin, with the reader as its own task."""
 
+    if inbox is None:
+        inbox = asyncio.Queue()
     print(BANNER, file=out, flush=True)
 
     async def main() -> int:
@@ -607,6 +663,12 @@ class LineRing:
     printing: new lines append past the window, they do not push the text under the
     human's eyes. Trimming from the front moves ``base``, and a ``top`` that fell
     off the front is pinned to ``base``.
+
+    THREAD-SAFE BY ONE LOCK, because the ring IS the thread boundary: the world's
+    worker appends (``RingIO.write`` runs there) while the main thread draws and
+    scrolls. The lock covers the buffer and the two cursors together — the trim
+    that drops a line and moves ``base`` is one step, so a reader can never see the
+    buffer trimmed and the cursor not yet moved.
     """
 
     def __init__(self, capacity: int = RING_LINES) -> None:
@@ -614,54 +676,64 @@ class LineRing:
             raise ValueError("a ring needs room for at least one line")
         self.capacity = int(capacity)
         self._lines: list[str] = []
+        self._lock = threading.Lock()
         self.base = 0                  # absolute index of _lines[0]
         self.top: int | None = None    # absolute index of the first line on screen
 
     # -- the buffer -------------------------------------------------------- #
     def __len__(self) -> int:
-        return len(self._lines)
+        with self._lock:
+            return len(self._lines)
 
     @property
     def total(self) -> int:
         """How many lines this ring has ever held — the index one past the last."""
 
-        return self.base + len(self._lines)
+        with self._lock:
+            return self.base + len(self._lines)
 
     def add(self, line: str) -> None:
-        self._lines.append(line)
-        dropped = len(self._lines) - self.capacity
-        if dropped > 0:
-            del self._lines[:dropped]
-            self.base += dropped
-            if self.top is not None and self.top < self.base:
-                self.top = self.base
+        with self._lock:
+            self._lines.append(line)
+            dropped = len(self._lines) - self.capacity
+            if dropped > 0:
+                del self._lines[:dropped]
+                self.base += dropped
+                if self.top is not None and self.top < self.base:
+                    self.top = self.base
 
     def add_lines(self, lines: Iterable[str]) -> None:
+        # One lock per line, not one around the loop: ``add`` takes it itself.
         for line in lines:
             self.add(line)
 
     def as_list(self) -> list[str]:
         """The lines still held, oldest first — the window's whole world."""
 
-        return list(self._lines)
+        with self._lock:
+            return list(self._lines)
 
     # -- the view cursor --------------------------------------------------- #
     def following(self) -> bool:
-        return self.top is None
+        with self._lock:
+            return self.top is None
 
     def to_tail(self) -> None:
-        self.top = None
+        with self._lock:
+            self.top = None
 
     def to_top(self) -> None:
-        if self._lines:
-            self.top = self.base
+        with self._lock:
+            if self._lines:
+                self.top = self.base
 
     def back(self) -> int:
         """How many lines the view sits behind the tail."""
 
-        if self.top is None:
-            return 0
-        return max(0, self.total - int(self.top))
+        with self._lock:
+            if self.top is None:
+                return 0
+            return max(0, self.base + len(self._lines) - int(self.top))
 
     def scroll(self, lines: int, *, height: int = 1) -> None:
         """Move the view by ``lines`` LOGICAL lines (negative = into the backlog).
@@ -672,31 +744,36 @@ class LineRing:
         window never sits in a stale place while the loop runs.
         """
 
-        if not self._lines:
-            return
-        floor = max(self.base, self.total - max(1, int(height)))
-        here = self.top if self.top is not None else floor
-        top = max(self.base, min(self.total - 1, here + int(lines)))
-        self.top = None if top >= floor else top
+        with self._lock:
+            if not self._lines:
+                return
+            total = self.base + len(self._lines)
+            floor = max(self.base, total - max(1, int(height)))
+            here = self.top if self.top is not None else floor
+            top = max(self.base, min(total - 1, here + int(lines)))
+            self.top = None if top >= floor else top
 
     # -- the window's rows ------------------------------------------------- #
     def rows(self, height: int, width: int) -> list[str]:
         """``height`` rows of ``width`` columns, wrapped, newest at the bottom."""
 
-        if height <= 0 or width <= 0 or not self._lines:
+        with self._lock:
+            lines = list(self._lines)
+            base, top = self.base, self.top
+        if height <= 0 or width <= 0 or not lines:
             return []
-        if self.top is None:
+        if top is None:
             out: list[str] = []
-            for line in reversed(self._lines):
+            for line in reversed(lines):
                 wrapped = _wrap(line, width)
                 room = height - len(out)
                 if len(wrapped) >= room:
                     return wrapped[len(wrapped) - room:] + out
                 out = wrapped + out
             return out
-        start = max(0, min(int(self.top) - self.base, len(self._lines)))
+        start = max(0, min(int(top) - base, len(lines)))
         out = []
-        for line in self._lines[start:]:
+        for line in lines[start:]:
             out.extend(_wrap(line, width))
             if len(out) >= height:
                 break
@@ -812,9 +889,14 @@ class RingIO(io.TextIOBase):
 
     THE LOOP DOES NOT MOVE. It still prints the same lines, in the same order, at
     the same cadence; the only differences are where the bytes land and that each
-    burst ends in a repaint. The headless surface passes ``sys.stdout`` or a
-    ``StringIO`` and this class is never constructed, so the two cannot drift — and
-    ``test_the_output_window_is_the_headless_stream`` measures that they do not.
+    burst ends in a repaint REQUEST. The headless surface passes ``sys.stdout`` or
+    a ``StringIO`` and this class is never constructed, so the two cannot drift —
+    and ``test_the_output_window_is_the_headless_stream`` measures that they do not.
+
+    WRITTEN FROM THE WORLD'S THREAD. On the TUI path this object's ``write`` runs on
+    the worker (the tick prints inside itself), so it appends under the ring's lock
+    and then calls ``on_write``, which on that path only SCHEDULES a repaint on the
+    main loop (``_repainter``). No curses call happens here, ever.
     """
 
     def __init__(self, ring: LineRing, on_write: Any = None) -> None:
@@ -851,6 +933,12 @@ class Tui:
     ``doupdate`` — the library's own update discipline, so a burst of lines is a
     single repaint and the screen does not flicker. The geometry is re-read on every
     draw, so KEY_RESIZE needs no handler: the next draw IS the new shape.
+
+    MAIN THREAD ONLY, and it is checked rather than promised: the object records the
+    thread that built it and ``draw`` refuses to run on any other (the world's drive
+    is on a worker thread, so a draw from there would be a bug with a corrupted
+    terminal as its symptom). ``keys`` is the same thread's, by construction: the
+    screen task is the only caller of either.
     """
 
     def __init__(self, ring: LineRing, box: TextBox, *,
@@ -858,6 +946,7 @@ class Tui:
         self.ring = ring
         self.box = box
         self.input_rows = max(1, int(input_rows))
+        self._owner = threading.get_ident()
         self.screen: Any = None
         self._out: Any = None
         self._in: Any = None
@@ -923,6 +1012,11 @@ class Tui:
 
     # -- the frame --------------------------------------------------------- #
     def draw(self) -> None:
+        if threading.get_ident() != self._owner:
+            raise RuntimeError(
+                "curses is main-thread only: draw() was called from "
+                f"{threading.current_thread().name!r}, not the thread that owns the "
+                "screen (the world's worker prints into the ring and never draws)")
         if self.screen is None or curses is None:
             return
         try:
@@ -980,29 +1074,116 @@ class Tui:
             pass                      # the bottom-right cell: nothing to say
 
 
-async def _keyboard(tui: Tui, ring: LineRing, box: TextBox,
-                    inbox: asyncio.Queue) -> None:
-    """THE BOX'S SIDE OF THE INBOX: keystrokes in, lines posted, nothing else.
+def _repainter(loop: asyncio.AbstractEventLoop, wanted: asyncio.Event) -> Callable[[], None]:
+    """The worker's ONLY way to reach the screen: ask, never draw.
 
-    A task in the loop's own event loop, polling a ``nodelay`` ``getch`` — no
-    thread, no lock, and every curses call in the process stays on the main thread.
-    Between polls it yields, so the loop's tick and its pacing are untouched: the
-    loop never waits for a keystroke, and a keystroke never enters the loop except
-    as a line in the inbox (the loop's own drain decides what it is).
+    Handed to ``RingIO`` as ``on_write``, so a world thread's ``print`` ends here:
+    set a flag ON THE MAIN LOOP. The screen task reads the flag on its next turn
+    and performs the draw there. There is no other channel from the world to the
+    screen, which is what makes "no curses call off main" checkable rather than
+    hopeful.
     """
 
-    while True:
+    def request() -> None:
+        try:
+            loop.call_soon_threadsafe(wanted.set)
+        except RuntimeError:
+            pass          # the loop closed under us: the screen is already gone
+
+    return request
+
+
+@dataclass
+class _Handshake:
+    """The world thread's word to the screen: how the drive ended, and why.
+
+    ``ended`` is an ``asyncio.Event`` of the MAIN loop, set from the worker through
+    ``call_soon_threadsafe``; ``rc``/``error`` are written by the worker before the
+    set, so a main thread that has seen ``ended`` reads a decided handshake.
+    """
+
+    ended: asyncio.Event
+    rc: int | None = None
+    error: BaseException | None = None
+
+
+def _world_worker(chat: Chat, inbox: queue.Queue, out: TextIO, handshake: _Handshake,
+                  loop: asyncio.AbstractEventLoop, *, ticks: int | None,
+                  tick_s: float, verbosity: str) -> None:
+    """THE WORLD'S THREAD: its own event loop runs the whole drive.
+
+    THE DESIGN CONSTRAINT, stated where it bites: every thalamus/relay mutation —
+    ``Chat.hear``'s submit AND ``World.tick``'s pump — happens on THIS one thread,
+    serial on one loop, exactly as it does headless. That is why the boundary is
+    drawn around the entire drive rather than around the tick: ``to_thread`` on
+    ``tick`` alone would run the pump on this thread beside a submit on the main
+    one and race the relay's heap, which the relay does not guard.
+
+    It prints through ``out`` (a ``RingIO``), which appends to the ring under the
+    ring's lock and schedules a repaint. It never touches curses.
+
+    The exit is the loop's own: ``:quit`` (or ``_EOF``) in the inbox ends
+    ``run_loop`` between ticks — never inside one — so the world closes with the
+    residue check and prints the closing block before this thread says it is done.
+    """
+
+    try:
+        handshake.rc = asyncio.run(run_loop(chat, inbox, ticks=ticks, tick_s=tick_s,
+                                            verbosity=verbosity, out=out))
+    except BaseException as exc:      # noqa: BLE001 — the surface re-raises on main
+        handshake.error = exc
+    finally:
+        try:
+            loop.call_soon_threadsafe(handshake.ended.set)
+        except RuntimeError:
+            pass
+
+
+async def _screen(chat: Chat, inbox: queue.Queue, ring: LineRing, box: TextBox,
+                  tui: Tui, *, ticks: int | None, tick_s: float,
+                  verbosity: str) -> int:
+    """THE MAIN THREAD'S HALF: the keyboard, the draws, and the handshake's wait.
+
+    Curses lives here and nowhere else. The world is on ``_world_worker``'s thread,
+    because a live tick blocks its thread for the whole seat round-trip and a key
+    poll beside it on the same thread starves — keys then arrive in one flush when
+    the tick returns. The ring is the only thing the two halves share.
+
+    One poll loop: read the keys, hand them to the box (which posts to the inbox),
+    draw if there is anything to draw, yield for ``KEY_POLL_S``. That interval is
+    the worst-case key latency AND the worst-case repaint latency, and it is never a
+    wait inside the loop.
+    """
+
+    loop = asyncio.get_running_loop()
+    repaints = asyncio.Event()
+    handshake = _Handshake(ended=asyncio.Event())
+    worker = threading.Thread(
+        target=_world_worker, name="aion-chat-world", daemon=True,
+        args=(chat, inbox, RingIO(ring, _repainter(loop, repaints)), handshake, loop),
+        kwargs={"ticks": ticks, "tick_s": tick_s, "verbosity": verbosity})
+    worker.start()
+    while not handshake.ended.is_set():
         keys = tui.keys()
         if keys:
             for key in keys:
                 if key in (KEY_UP, KEY_DOWN, KEY_PPAGE, KEY_NPAGE, KEY_HOME, KEY_END):
                     _scroll(ring, tui, key)
                     continue
-                line = box.handle(key)
+                line = box.handle(key)      # the box's line goes to THE inbox
                 if line is not None:
                     inbox.put_nowait(line)
+        if keys or repaints.is_set():
+            repaints.clear()
             tui.draw()
         await asyncio.sleep(KEY_POLL_S)
+    tui.draw()          # the last lines the world wrote, before the screen goes
+    if handshake.error is not None:
+        # A worker that died must surface on the main thread — after this point
+        # ``tui()``'s ``finally`` still endwins, so the terminal is never left in
+        # curses mode because of it.
+        raise handshake.error
+    return int(handshake.rc or 0)
 
 
 def _scroll(ring: LineRing, tui: Tui, key: int) -> None:
@@ -1022,25 +1203,6 @@ def _scroll(ring: LineRing, tui: Tui, key: int) -> None:
         ring.to_top()
     else:
         ring.to_tail()
-
-
-async def _tui_loop(chat: Chat, ring: LineRing, box: TextBox, tui: Tui,
-                    inbox: asyncio.Queue, *, ticks: int | None, tick_s: float,
-                    verbosity: str) -> int:
-    """The loop and the keyboard, two tasks in ONE process, one screen."""
-
-    loop_task = asyncio.create_task(
-        run_loop(chat, inbox, ticks=ticks, tick_s=tick_s, verbosity=verbosity,
-                 out=RingIO(ring, tui.draw)))
-    keys_task = asyncio.create_task(_keyboard(tui, ring, box, inbox))
-    try:
-        return await loop_task
-    finally:
-        keys_task.cancel()
-        try:
-            await keys_task
-        except asyncio.CancelledError:
-            pass
 
 
 def _can_curses() -> bool:
@@ -1071,7 +1233,7 @@ def _wants_tui(args: argparse.Namespace) -> bool:
     return _can_curses()
 
 
-def tui(chat: Chat, inbox: asyncio.Queue, *, ticks: int | None = None,
+def tui(chat: Chat, *, ticks: int | None = None,
         tick_s: float = 0.0, verbosity: str = "compact",
         preamble: Sequence[str] = ()) -> int:
     """Run the loop with the two drawn windows, in this process.
@@ -1080,12 +1242,17 @@ def tui(chat: Chat, inbox: asyncio.Queue, *, ticks: int | None = None,
     printed before curses took the terminal. ``endwin`` runs on EVERY exit path
     (``:quit``, EOF, an exception, SIGINT, SIGTERM): a terminal left in curses mode
     is the worst bug this surface could ship.
+
+    THE INBOX HERE IS A PLAIN ``queue.Queue``, not the headless path's
+    ``asyncio.Queue``: it is the boundary between the main thread (the box, the
+    signal handler) and the world's worker thread, and a plain queue is the object a
+    second THREAD may post to without a loop to schedule on.
     """
 
     if not _can_curses():
         print(f"no tty (TERM={os.environ.get('TERM', '')!r}): the chat runs headless",
               flush=True)
-        return repl(chat, inbox, ticks=ticks, tick_s=tick_s, verbosity=verbosity)
+        return repl(chat, ticks=ticks, tick_s=tick_s, verbosity=verbosity)
 
     ring = LineRing()
     ring.add_lines(preamble)
@@ -1096,23 +1263,25 @@ def tui(chat: Chat, inbox: asyncio.Queue, *, ticks: int | None = None,
     except (CURSES_ERROR, RuntimeError) as exc:
         print(f"curses could not start ({exc}): the chat runs headless", flush=True)
         screen.stop()
-        return repl(chat, inbox, ticks=ticks, tick_s=tick_s, verbosity=verbosity)
+        return repl(chat, ticks=ticks, tick_s=tick_s, verbosity=verbosity)
 
+    inbox: queue.Queue = queue.Queue()
+    asked: list[int] = []
     saved: dict[int, Any] = {}
 
     def _stop(signum: int, frame: Any) -> None:
-        raise KeyboardInterrupt
+        # THE SAME PATH AS :quit, and only that path: a signal posts the loop's own
+        # quit word and nothing else, so the worker's in-flight tick completes and
+        # the world closes with its residue check instead of being torn down mid-tick.
+        asked.append(signum)
+        inbox.put_nowait(":quit")
 
     for number in (signal.SIGINT, signal.SIGTERM):
         saved[number] = signal.getsignal(number)
         signal.signal(number, _stop)
     try:
-        return asyncio.run(_tui_loop(chat, ring, box, screen, inbox, ticks=ticks,
-                                     tick_s=tick_s, verbosity=verbosity))
-    except KeyboardInterrupt:
-        print("\r\nthe terminal was interrupted (SIGINT/SIGTERM); the screen is back",
-              flush=True)
-        return 130
+        rc = asyncio.run(_screen(chat, inbox, ring, box, screen, ticks=ticks,
+                                 tick_s=tick_s, verbosity=verbosity))
     finally:
         screen.stop()
         for number, handler in saved.items():
@@ -1124,6 +1293,11 @@ def tui(chat: Chat, inbox: asyncio.Queue, *, ticks: int | None = None,
                 chat.close()
             except RuntimeError:
                 pass
+    if asked:          # a clean shutdown, and still not the human's :quit
+        print(f"the terminal was interrupted (signal {asked[0]}); the screen is back",
+              flush=True)
+        return 130
+    return rc
 
 
 # --------------------------------------------------------------------------- #
@@ -1298,18 +1472,21 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return ap.parse_args(argv)
 
 
-def _surface(chat: Chat, inbox: asyncio.Queue, args: argparse.Namespace,
-             tick_s: float, preamble: Sequence[str]) -> int:
+def _surface(chat: Chat, args: argparse.Namespace, tick_s: float,
+             preamble: Sequence[str]) -> int:
     """The two surfaces, one choice: the drawn screen or the byte stream.
 
     ``preamble`` is the TUI's alone (what the screen starts with); the headless path
-    prints its own lines exactly as it always has, so its bytes cannot move.
+    prints its own lines exactly as it always has, so its bytes cannot move. Each
+    surface builds its own INBOX — the headless one an ``asyncio.Queue`` for the
+    daemon reader, the TUI a plain ``queue.Queue`` for the worker thread — because
+    the queue IS the thread boundary and only the surface knows which thread it has.
     """
 
     if not _wants_tui(args):
-        return repl(chat, inbox, ticks=args.ticks, tick_s=tick_s,
+        return repl(chat, ticks=args.ticks, tick_s=tick_s,
                     verbosity=args.verbosity)
-    return tui(chat, inbox, ticks=args.ticks, tick_s=tick_s,
+    return tui(chat, ticks=args.ticks, tick_s=tick_s,
                verbosity=args.verbosity, preamble=preamble)
 
 
@@ -1317,7 +1494,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
     state_dir = Path(args.state_dir).resolve() if args.state_dir else None
     tick_s = args.tick_s if args.tick_s is not None else (0.0 if args.live else 1.0)
-    inbox: asyncio.Queue = asyncio.Queue()
     if args.live:
         import seats
 
@@ -1337,7 +1513,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 try:
                     # The seat lines scrolled past before curses took the screen; the
                     # placement the seats landed on rides in with the label instead.
-                    return _surface(chat, inbox, args, tick_s,
+                    return _surface(chat, args, tick_s,
                                     preamble=[tier, chat.label, BANNER])
                 finally:
                     if not chat.closed:
@@ -1353,7 +1529,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(tier)
     chat = open_cpu(level=args.level, state_dir=state_dir,
                     ingest=not args.no_ingest)
-    return _surface(chat, inbox, args, tick_s, preamble=[tier, BANNER])
+    return _surface(chat, args, tick_s, preamble=[tier, BANNER])
 
 
 if __name__ == "__main__":

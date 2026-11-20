@@ -16,9 +16,14 @@
 #       the alarm; the rate is PRINTED (the flood is a finding, not this unit's bar);
 #   (4) arousal is REQUEST-ONLY       the composed cadence is the gate's own map;
 #   (5) the early wake (#20)          the vital flag decides, the maintenance runs;
-#   (6) the effector subscription     a supplied executor consumes the loop's Cmd
-#       publish, refuses the loop's own shape BY DESIGN, and its journal is BOUNDED
-#       (size constant across a longer run, counter monotone -- P33/P34);
+#   (6) the effector subscription     a supplied executor is SUBSCRIBED to the loop's
+#       command edge: real CMD envelopes published on it (the probe's own traffic --
+#       the loop publishes none on a tick, per the human's ruling) are refused per the
+#       whitelist or EXECUTED per it, an UNSUBSCRIBED executor ignores the very same
+#       publish, and the journal is BOUNDED (its ring stays at JOURNAL_CAPACITY under a
+#       flood while its counter grows -- P33/P34). AMENDED: the claim's SOURCE moved
+#       from the loop's own (fake) Cmd publish to synthetic traffic; its INVARIANT did
+#       not (a filter masquerading as a subscription fails it).
 #   (7) the load vector's provenance  the four channels traced to their sources, the
 #       old docstring's claim corrected, no bar moved (#25).
 # Stage 2 runs the same claims at unit grain (pytest tests/world).

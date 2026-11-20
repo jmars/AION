@@ -38,17 +38,32 @@ THE CLAIMS, and why each one is a claim rather than a restatement:
 6. THE BOUNDARY. ``:sleep`` runs one maintenance cycle and consolidates; residues
    are 0 per reduction, at the close and after the cycle; the store does not grow;
    ``:quit`` closes the session cleanly.
+
+7. THE THREAD BOUNDARY (the live tier's bug, as a regression test). A live tick
+   blocks its thread for the whole seat round-trip, so the screen's drive runs on a
+   WORKER thread with its own event loop and curses stays on the main one. Measured
+   here: the ring is written from the worker and drawn on main, the loop really runs
+   off the main thread, the handshake ends the screen and carries a worker's
+   exception to main, curses refuses a draw from any thread but its owner, and — on
+   a real pty against a SLOW FAKE SEAT (an HTTP server that sleeps seconds per
+   request) — a key echoes within ~2*KEY_POLL_S WHILE a tick is in flight, and
+   ``:quit`` typed during such a tick lands after that tick and exits 0.
 """
 
 from __future__ import annotations
 
 import asyncio
 import io
+import json
 import os
+import queue
+import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -384,7 +399,10 @@ def test_status_prints_the_sessions_own_numbers() -> None:
         text = out.getvalue()
         assert f"store: {len(session.world.store)} slot(s)" in text
         assert "relay: 0 crossing(s)" in text
-        assert "effector: 0 executed, 1 refused" in text, (
+        # RE-DERIVED (the loop's fake Cmd is gone): the stream prints the session's
+        # OWN numbers, and the honest ones are now 0 refused -- nothing is emitted
+        # to refuse. The disposition is still the executor's, not a guess.
+        assert "effector: 0 executed, 0 refused" in text, (
             "the loop's Cmd disposition is not in the session's numbers")
         session.close()
 
@@ -646,3 +664,386 @@ def test_a_tty_session_draws_both_windows_and_hands_the_terminal_back() -> None:
     assert b"\x1b[?1049l" in drawn, (
         "no alt-screen exit: the terminal was left in curses mode")
 
+
+# --------------------------------------------------------------------------- #
+# 8. THE THREAD BOUNDARY: the world on a worker, curses on main, the ring between
+# --------------------------------------------------------------------------- #
+#
+# WHY THIS SHAPE EXISTS. A live tick calls the seats SYNCHRONOUSLY inside itself
+# (``dmn/generator.py``'s ``urllib.request.urlopen``, ``cen/translate.py``'s the
+# same), so one tick holds its thread for the whole seat round-trip. With the drive
+# and the key poll on ONE thread the screen freezes and the keys arrive in a flush.
+# The claims below pin the shape that ended that: the ring is written from the
+# worker and drawn on main, the loop runs on the worker, the handshake ends the
+# screen (carrying a worker's exception to main), curses refuses any other thread —
+# and the last one MEASURES it on a real terminal against a slow fake seat.
+
+
+def test_the_ring_is_written_from_the_worlds_thread_and_drawn_on_ours() -> None:
+    """One writer (the worker), one reader (main), and one marshaller between them."""
+
+    ring = chat_surface.LineRing(capacity=4000)
+    lines = [f"line {index}" for index in range(200)]
+    drawn: list[str] = []
+
+    async def scene() -> None:
+        loop = asyncio.get_running_loop()
+        wanted = asyncio.Event()
+        # THE SHIPPED MARSHALLER: whatever the worker writes ends in this flag.
+        out = chat_surface.RingIO(ring, chat_surface._repainter(loop, wanted))
+
+        def world_thread() -> None:
+            for line in lines:
+                print(line, file=out, flush=True)     # the worker's print path
+
+        worker = threading.Thread(target=world_thread, name="aion-chat-world",
+                                  daemon=True)
+        worker.start()
+        polls = 0
+        while worker.is_alive():                      # the screen task's own loop
+            if wanted.is_set():
+                wanted.clear()
+                drawn.extend(ring.rows(2, 80))        # THE MAIN THREAD DRAWS
+            await asyncio.sleep(0.002)
+            polls += 1
+            assert polls < 50_000, "the worker never finished"
+        worker.join()
+        await asyncio.sleep(0.05)                     # one turn for the last request
+        if wanted.is_set():
+            wanted.clear()
+            drawn.extend(ring.rows(2, 80))
+
+    asyncio.run(scene())
+    assert ring.as_list() == lines, "the ring lost or reordered the world's lines"
+    assert ring.total == len(lines)
+    assert drawn, "the ring was filled without the main loop ever being asked"
+    assert drawn[-2:] == lines[-2:], (
+        "the last repaint the main thread performed was not the tail of the stream")
+    assert max(len(chunk) for chunk in drawn) <= 80, (
+        "a row was drawn wider than the window")
+
+
+def test_the_world_runs_on_the_worker_and_the_handshake_ends_the_screen() -> None:
+    """The drive is another thread; the screen ends when that thread says so."""
+
+    main_thread = threading.current_thread()
+    ring = chat_surface.LineRing()
+    box = chat_surface.TextBox()
+    screen = chat_surface.Tui(ring, box)      # built HERE: it owns the main thread
+
+    # (a) a tick cap: the drive runs to it on the worker, then hands over.
+    with tempfile.TemporaryDirectory(prefix="aion-chat-worker-") as directory:
+        session = _open(directory)
+        ran_on: list[str] = []
+        step = session.step
+
+        async def spy(*args: object, **kwargs: object) -> list[str]:
+            ran_on.append(threading.current_thread().name)
+            return await step(*args, **kwargs)     # type: ignore[arg-type]
+
+        session.step = spy                          # type: ignore[method-assign]
+        rc = asyncio.run(chat_surface._screen(
+            session, queue.Queue(), ring, box, screen, ticks=3, tick_s=0.0,
+            verbosity="compact"))
+        assert rc == 0
+        assert session.tick == 3, "the loop did not tick to its cap"
+        assert ran_on == ["aion-chat-world"] * 3, (
+            f"the drive ran on {ran_on}: the world is not on the worker thread")
+        assert threading.current_thread() is main_thread
+        assert session.closed, "the handshake did not close the world"
+        stream = "\n".join(ring.as_list())
+        assert stream.count("gate=") == 3
+        assert "residue: 0" in stream, (
+            "the world was not closed through the loop's own closing block")
+
+    # (b) ``:quit`` in the inbox: the loop ends BEFORE the next tick.
+    ring = chat_surface.LineRing()
+    screen = chat_surface.Tui(ring, box)
+    with tempfile.TemporaryDirectory(prefix="aion-chat-worker-quit-") as directory:
+        session = _open(directory)
+        inbox: queue.Queue = queue.Queue()
+        inbox.put_nowait(":quit")
+        rc = asyncio.run(chat_surface._screen(
+            session, inbox, ring, box, screen, ticks=None, tick_s=0.0,
+            verbosity="compact"))
+        assert rc == 0
+        assert session.tick == 0, "the loop ticked past a quit"
+        assert session.closed
+        assert "residue: 0" in "\n".join(ring.as_list())
+
+
+def test_a_world_that_dies_surfaces_on_the_main_thread() -> None:
+    """A worker exception is carried to main and re-raised — never swallowed.
+
+    The screen's ``finally`` still ``endwin``s on that path (``tui``), so the raise
+    is what a bug report is made of and not a terminal left in curses mode.
+    """
+
+    ring = chat_surface.LineRing()
+    box = chat_surface.TextBox()
+    screen = chat_surface.Tui(ring, box)
+    with tempfile.TemporaryDirectory(prefix="aion-chat-worker-crash-") as directory:
+        session = _open(directory)
+
+        async def broken(*args: object, **kwargs: object) -> list[str]:
+            raise RuntimeError("the world fell over")
+
+        session.step = broken                       # type: ignore[method-assign]
+        with pytest.raises(RuntimeError, match="the world fell over"):
+            asyncio.run(chat_surface._screen(
+                session, queue.Queue(), ring, box, screen, ticks=1, tick_s=0.0,
+                verbosity="compact"))
+        session.close()
+
+
+def test_curses_is_main_thread_only() -> None:
+    """The law the split relies on: a draw from the world's thread is an ERROR."""
+
+    ring = chat_surface.LineRing()
+    screen = chat_surface.Tui(ring, chat_surface.TextBox())
+    screen.draw()          # main thread: a no-op with no screen, and no complaint
+
+    failures: list[BaseException] = []
+
+    def other_thread() -> None:
+        try:
+            screen.draw()
+        except BaseException as exc:            # noqa: BLE001 — what we assert on
+            failures.append(exc)
+
+    worker = threading.Thread(target=other_thread, name="aion-chat-world")
+    worker.start()
+    worker.join()
+    assert failures, "a draw from another thread was allowed"
+    assert isinstance(failures[0], RuntimeError)
+    assert "curses is main-thread only" in str(failures[0])
+
+
+# -- the slow seat: the live tier's blocking call, faked over real HTTP --------- #
+
+
+#: How long the fake seat takes to answer ONE request. Five seconds is a live
+#: round-trip's order of magnitude (MEASURED on this tree: the seats answer in
+#: seconds, and the point is that it is far longer than a keystroke may wait).
+SLOW_SEAT_S = 5.0
+
+#: The bar a key must beat while a tick is in flight. ``2*KEY_POLL_S`` would be
+#: 0.06s — the shape's own promise — and 2s leaves room for python, curses and a
+#: loaded box while staying 2.5x below the tick it has to beat.
+ECHO_LIMIT_S = 2.0
+
+#: The child that runs the TUI against the fake seat. A pty needs a PROCESS (and
+#: ``real/chat.py``'s CLI would bring the CPU tier's own DMN), so the test drives
+#: the surface's public entry point with a world whose ONE live seat is the fake.
+SLOW_SEAT_CHILD = """
+import sys, tempfile
+from pathlib import Path
+
+AION, endpoint = Path(sys.argv[1]), sys.argv[2]
+for path in (AION, AION / "real", AION / "real" / "metacircular"):
+    sys.path.insert(0, str(path))
+
+import chat as surface
+from aion.dmn.generator import DmnConfig, VllmDmn
+from aion.interface.thalamus import Thalamus
+from aion.sim.world import SimConfig, World
+from aion.training.curriculum import Curriculum
+from live_dmn import LiveSeededDmn
+
+curriculum = Curriculum()
+world = World(
+    SimConfig(level=2),
+    state_dir=Path(tempfile.mkdtemp(prefix="aion-chat-slow-")),
+    curriculum=curriculum,
+    thalamus=Thalamus(),
+    seeded_dmn=LiveSeededDmn(
+        dmn=VllmDmn(DmnConfig(seed=0, use_vllm=True, endpoint=endpoint,
+                              model="dmn", temperature=1.0, timeout=180.0)),
+        curriculum=curriculum, level=2))
+session = surface.Chat(world, level=2, label="slow fake seat")
+raise SystemExit(surface.tui(session, ticks=None, tick_s=0.0,
+                             preamble=["slow fake seat", surface.BANNER]))
+"""
+
+
+class _SlowSeat:
+    """A seat's HTTP shape that answers every completion after ``seconds``.
+
+    ``calls`` is how the test knows a tick is INSIDE the seat: the request arrived
+    and the reply is still ``seconds`` away.
+    """
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = float(seconds)
+        self.calls = 0
+        self._lock = threading.Lock()
+        seat = self
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_POST(self) -> None:            # noqa: N802 — http.server's name
+                length = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(length)
+                with seat._lock:
+                    seat.calls += 1
+                time.sleep(seat.seconds)
+                body = json.dumps({
+                    "choices": [{"message": {"content": json.dumps(
+                        {"text": "may the effector reach the dmn"})}}],
+                    "usage": {"completion_tokens": 8},
+                }).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args: object) -> None:
+                return None                       # a quiet seat
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    @property
+    def endpoint(self) -> str:
+        return f"http://127.0.0.1:{self.server.server_address[1]}"
+
+    def wait_for_call(self, count: int, *, limit: float) -> None:
+        end = time.monotonic() + limit
+        while True:
+            with self._lock:
+                if self.calls >= count:
+                    return
+            if time.monotonic() > end:
+                raise AssertionError(
+                    f"the fake seat saw {self.calls} call(s); the tick never reached "
+                    f"it (wanted {count})")
+            time.sleep(0.01)
+
+    def stop(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class _Pty:
+    """A real terminal and the child on it: read what it drew, type what a human types."""
+
+    def __init__(self, argv: list[str], *, rows: int = 30, cols: int = 110) -> None:
+        import fcntl
+        import pty
+        import struct
+        import termios
+
+        self.master, slave = pty.openpty()
+        fcntl.ioctl(self.master, termios.TIOCSWINSZ,
+                    struct.pack("HHHH", rows, cols, 0, 0))
+        env = dict(os.environ, TERM="xterm", LANG="C.UTF-8")
+        self.process = subprocess.Popen([sys.executable, *argv], stdin=slave,
+                                       stdout=slave, stderr=slave, env=env,
+                                       cwd=str(AION), start_new_session=True,
+                                       close_fds=True)
+        os.close(slave)
+        self.drawn = bytearray()
+
+    def read(self, seconds: float) -> bytes:
+        """Whatever the child drew within ``seconds`` (empty if it drew nothing)."""
+
+        import select
+
+        began = len(self.drawn)
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            ready, _, _ = select.select([self.master], [], [],
+                                        max(0.0, min(0.05, end - time.monotonic())))
+            if not ready:
+                if self.process.poll() is not None:
+                    break
+                continue
+            try:
+                data = os.read(self.master, 65536)
+            except OSError:
+                break
+            if not data:
+                break
+            self.drawn += data
+        return bytes(self.drawn[began:])
+
+    def until(self, needle: bytes, *, limit: float) -> None:
+        """Read until ``needle`` has been drawn, or fail saying what it did draw."""
+
+        end = time.monotonic() + limit
+        while needle not in bytes(self.drawn):
+            if time.monotonic() > end or self.process.poll() is not None:
+                raise AssertionError(
+                    f"the screen never drew {needle!r}: "
+                    f"{bytes(self.drawn[-600:])!r}")
+            self.read(0.05)
+
+    def send(self, text: str) -> None:
+        os.write(self.master, text.encode())
+
+    def finish(self) -> tuple[int, bytes]:
+        try:
+            self.process.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait(timeout=10)
+            raise AssertionError(
+                f"the tty session never ended: {bytes(self.drawn[-600:])!r}")
+        self.read(0.2)                 # whatever the child drew on its way out
+        return self.process.returncode, bytes(self.drawn)
+
+    def close(self) -> None:
+        if self.process.poll() is None:
+            self.process.kill()
+            self.process.wait(timeout=10)
+        os.close(self.master)
+
+
+def test_typing_echoes_while_a_slow_seat_tick_is_in_flight() -> None:
+    """THE LIVE BUG, as a regression test: a key must not wait for a seat.
+
+    On a real pty, against a seat that sleeps ``SLOW_SEAT_S`` per request: a
+    keystroke typed WHILE a tick is inside the seat is echoed on screen well within
+    ``ECHO_LIMIT_S`` (the one-thread shape cannot do that — the poll is starved for
+    the whole round-trip), and ``:quit`` typed during such a tick is answered AFTER
+    that tick: its line is drawn, the closing block runs with residue 0, the
+    terminal is handed back, and the process exits 0.
+    """
+
+    seat = _SlowSeat(SLOW_SEAT_S)
+    terminal = _Pty(["-c", SLOW_SEAT_CHILD, str(AION), seat.endpoint])
+    try:
+        terminal.until(b"listening;", limit=180)          # curses is up, banner drawn
+        terminal.until(b"t0000  gate=", limit=180)        # the first slow tick finished
+        seat.wait_for_call(2, limit=180)                   # tick 1 is INSIDE the seat
+        sent_at = time.monotonic()
+        terminal.send("Z")                                 # one typed character
+        terminal.until(b"Z", limit=ECHO_LIMIT_S)           # the box echoed it
+        echoed_s = time.monotonic() - sent_at
+        assert echoed_s < ECHO_LIMIT_S, (
+            f"a key took {echoed_s:.2f}s to echo while a {SLOW_SEAT_S}s tick was in "
+            f"flight: the key poll is starved, which is the bug this shape ends")
+
+        seat.wait_for_call(3, limit=180)                   # tick 2 is INSIDE the seat
+        quit_at = time.monotonic()
+        terminal.send("\x15")                              # Ctrl-U: clear the box
+        terminal.send(":quit\r")
+        rc, drawn = terminal.finish()
+        waited_s = time.monotonic() - quit_at
+        text = drawn.decode("utf-8", "replace")
+        assert rc == 0, f"the session exited {rc}: {text[-800:]!r}"
+        ticks = [int(value) for value in re.findall(r"t(\d{4})  gate=", text)]
+        assert ticks and max(ticks) >= 2, (
+            f"the tick in flight when :quit was typed never drew its line: {ticks}")
+        assert waited_s > 1.0, (
+            f"the session ended {waited_s:.2f}s after :quit, inside a "
+            f"{SLOW_SEAT_S}s tick: the world was torn down mid-tick")
+        assert "residue: 0" in text, (
+            "the closing block did not run: the world was not closed cleanly")
+        assert b"\x1b[?1049l" in drawn, (
+            "no alt-screen exit: endwin did not run")
+    finally:
+        terminal.close()
+        seat.stop()

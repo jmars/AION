@@ -36,21 +36,25 @@ from aion.sim.world import (
 
 #: SHA-256 of the canonical envelope trace of 10,000 ticks (seed 20261117).
 #:
-#: RE-DERIVED, not loosened: the terms channel's removal (the DMN's payload is
-#: prose plus seed plus retrieved ids) deletes a field from every CANDIDATE
-#: envelope's canonical JSON, so every hash of that trace moves. MEASURED, old ->
-#: new: hash 40e5fd8f...26efaa -> 4e8e1aec...b7a6bde2, with GOLDEN_ENVELOPES and
-#: every per-channel count UNCHANGED (58,835) and refusals 0 -- which is what says
-#: the move is the payload shape and not the topology, a channel's admitted set or
-#: a tag. The old constant is quoted here on purpose: a reader can re-cut the
-#: tree at that commit and check both.
+#: RE-DERIVED, not loosened: the loop's fake Cmd is GONE (the stub published a
+#: `(emit slot-N)` CMD on its `effector` edge every tick, which the executor then
+#: refused by design -- one refusal per tick and no action underneath it). The
+#: channel and its routing rule stay; nothing publishes to it from the stub now, so
+#: the trace is exactly one envelope per tick shorter. MEASURED, old -> new: hash
+#: 4e8e1aec...b7a6bde2 -> d6392532...aa67dcf8, envelopes GOLDEN_ENVELOPES 58,835 ->
+#: 48,835 (delta -10,000 = 1 per tick), the `effector` channel's count 10,000 -> no
+#: entries at all, and EVERY other channel's count UNCHANGED (`cen_out` 3,534,
+#: `dmn_out` 10,000, `jev_out` 10,000, `ode_state` 11,767, `prolog_out` 1,767,
+#: `render` 1,767, `sensory` 10,000) with refusals 0 -- which is what says the move
+#: is the removed publish and not the topology, a channel's admitted set or a tag.
+#: An earlier re-derivation (the terms channel's removal) is quoted in the history
+#: above: 40e5fd8f...26efaa -> 4e8e1aec...b7a6bde2 at 58,835 envelopes unchanged.
 GOLDEN_TICKS = 10_000
-GOLDEN_HASH = "4e8e1aecf6ea6491e389a3e3c8a7ff700d9f2e48aa8340a6c4617b46b7a6bde2"
-GOLDEN_ENVELOPES = 58_835
+GOLDEN_HASH = "d6392532764319871bd1220ad60b7b756f2a42a649ff2e4fcae67524aa67dcf8"
+GOLDEN_ENVELOPES = 48_835
 GOLDEN_COUNTS = {
     "cen_out": 3_534,
     "dmn_out": 10_000,
-    "effector": 10_000,
     "jev_out": 10_000,
     "ode_state": 11_767,
     "prolog_out": 1_767,
@@ -152,7 +156,6 @@ def test_loop_topology_is_what_the_brief_names():
         ("cen_out", "CEN", "PROLOG", "PROLOG_QUERY"),
         ("prolog_out", "PROLOG", "CEN", "PROLOG_RESULT"),
         ("cen_out", "CEN", "DMN", "INVARIANT"),
-        ("effector", "CEN", "EFFECTOR", "CMD"),
         ("render", "CEN", "RENDER", "RENDER_TEXT"),
     }
 
@@ -184,9 +187,11 @@ def test_a_closed_gate_shortens_the_tick():
         by_tick[envelope.epoch] = by_tick.get(envelope.epoch, 0) + 1
     counts = sorted(by_tick.values())
     assert counts[0] < counts[-1]
-    # closed: sensory, dmn, jev, gate decision, effector; open adds candidate,
-    # query, prolog answer, invariant, render.
-    assert set(counts) == {5, 10}
+    # closed: sensory, dmn, jev, gate decision; open adds candidate, query,
+    # prolog answer, invariant, render. (The Cmd the loop used to publish on
+    # `effector` -- one envelope on EVERY tick, open or closed -- is gone: 5/10
+    # -> 4/9, measured.)
+    assert set(counts) == {4, 9}
 
 
 # --------------------------------------------------------------------------- #

@@ -18,10 +18,13 @@ measures each one on a real session rather than on a stub:
      the gate's own map of (load, safety): the relay never writes tau.
   5. THE EARLY WAKE (#20) -- the sleep boundary consults the vital class; the flag
      decides, and the maintenance pass runs either way.
-  6. THE EFFECTOR SUBSCRIPTION (#17) -- a supplied executor consumes the loop's own
-     Cmd publish; the loop's ``(emit slot-N)`` is REFUSED by design (the whitelist
-     does not intersect the loop -- the honest measured state), and the journal is
-     BOUNDED: its size is constant across a long run while its counter grows.
+  6. THE EFFECTOR SUBSCRIPTION (#17) -- a supplied executor is SUBSCRIBED to the
+     loop's command edge: real CMD envelopes published on it are refused per the
+     whitelist or executed per it, an UNSUBSCRIBED executor ignores the very same
+     publish, and the journal is BOUNDED (its ring stays at capacity under a flood
+     while its counter grows). AMENDED under the human's ruling: the claim used to
+     be anchored on the loop's OWN Cmd publish, which was a fake -- nothing is
+     published on a tick now, and the probe's traffic is the gate's own.
   7. THE LOAD VECTOR'S PROVENANCE (#25) -- the four channels traced to their
      sources on BOTH tiers, with the docstring's old claim corrected.
 
@@ -46,6 +49,7 @@ if str(AION) not in sys.path:
 from aion.bus.envelope import Kind, Node                          # noqa: E402
 from aion.dmn.generator import DmnConfig, DmnError, FixtureDmn, VllmDmn  # noqa: E402
 from aion.effect.executor import JOURNAL_CAPACITY, Executor, ExecutorConfig  # noqa: E402
+from aion.guard.tags import build_envelope                        # noqa: E402
 from aion.interface.sensory import SensoryEncoder, load_corpus    # noqa: E402
 from aion.interface.thalamus import Event, EventClass, Thalamus   # noqa: E402
 from aion.regulator.gate import cadence_ms                        # noqa: E402
@@ -362,26 +366,124 @@ def section_wake() -> None:
 # 6. the effector subscription and the bounded journal
 # --------------------------------------------------------------------------- #
 
+#: The flood the subscription claim is proved on. The claim is about a CHANNEL and a
+#: SUBSCRIPTION, not about what the loop happens to emit, so the traffic is the
+#: gate's own: > JOURNAL_CAPACITY so the ring wraps, twice so the counter climbs.
+FLOOD = 300
+
+
+def _cmd(sexpr: str, *, id: str) -> object:
+    return build_envelope(
+        kind=Kind.CMD, payload={"sexpr": sexpr}, src=Node.CEN, dst=Node.EFFECTOR,
+        id=id, ts=0.0, epoch=0, producer="world.gate",
+    )
+
+
+def _flood(world: World, count: int, *, tag: str) -> None:
+    """Publish ``count`` real CMD envelopes on the channel the loop owns.
+
+    They go through the bus, so the World's own seam (``_forward_cmd``) is what
+    hands them to a supplied executor -- the publish path, not a direct call.
+    """
+
+    async def run() -> None:
+        for index in range(count):
+            await world.bus.publish(
+                "cen_out", _cmd(f"(emit slot-{index})", id=f"{tag}-{index}"))
+
+    asyncio.run(run())
+
+
+def subscription_probe() -> dict:
+    """The subscription claim (#17), AMENDED: proved on its own traffic.
+
+    The old claim was "a supplied executor consumes THE LOOP'S OWN Cmd publish". The
+    loop's Cmd was a fake -- a ``(emit slot-N)`` shape no whitelist intersects,
+    refused by design, one refusal per admitted tick with no action underneath it --
+    and the human's ruling ("remove it, if the agent doesnt do anything on a tick,
+    thats fine") took it out. The SOURCE of the traffic changes; the INVARIANT does
+    not: a supplied executor is SUBSCRIBED to the edge, refuses what the whitelist
+    does not admit, executes what it does, and its journal ring stays bounded under a
+    flood. An UNSUBSCRIBED executor ignores the very same publish -- that pair is
+    the claim, and it is what a filter abusing the name "subscription" would fail.
+    """
+
+    directory = tempfile.mkdtemp(prefix="aion-world-subscription-")
+    root = Path(directory) / "effect"
+    root.mkdir()
+    (root / "note.txt").write_text("hello", encoding="utf-8")
+    probe: dict = {}
+
+    # (a) SUBSCRIBED: the live loop is silent, the edge still carries.
+    executor = Executor(ExecutorConfig(root=root))
+    with World(SimConfig(ticks=4, level=LEVEL), state_dir=Path(directory) / "state",
+               executor=executor) as world:
+        asyncio.run(world.wake(4))
+        probe["loop_refusals"] = executor.refused
+        _flood(world, FLOOD, tag="first")
+        probe["refused_first"] = executor.refused
+        probe["journal_first"] = len(executor.journal)
+        probe["reasons"] = tuple(executor.reasons())
+        accepted = executor.execute(_cmd('(read-file "note.txt")', id="env-read"))
+        probe["accepted"] = accepted is not None
+        probe["executed"] = executor.executed
+        probe["workspace"] = len(executor.workspace)
+        _flood(world, FLOOD, tag="second")
+        probe["refused_second"] = executor.refused
+        probe["journal_second"] = len(executor.journal)
+        probe["journal_last"] = executor.journal[-1].envelope_id if executor.journal else ""
+
+    # (b) UNSUBSCRIBED: the same publishes reach nothing at all.
+    idle = Executor(ExecutorConfig(root=root))
+    with World(SimConfig(ticks=4, level=LEVEL), state_dir=Path(directory) / "idle") as world:
+        asyncio.run(world.wake(4))
+        _flood(world, FLOOD, tag="idle")
+    probe["idle"] = (idle.refused, len(idle.journal), idle.executed)
+    return probe
+
 
 def section_effector(out: dict) -> None:
     head("[6/7] the effector subscription (#17) and the BOUNDED journal (P33/P34)")
-    executor: Executor = out["executor"]
     first, second = out["journal"]
     refused_first, refused_second = out["refused"]
-    measured(f"refusals: {refused_first} after session 1, {refused_second} after session 2; "
-             f"journal size {first} then {second} (capacity {JOURNAL_CAPACITY})")
-    require(refused_first > 0, "the subscribed executor consumed the loop's own Cmd publish")
-    require(executor.executed == 0 and len(executor.workspace) == 0,
-            "nothing was executed and nothing was written to a blackboard")
-    require(all("emit" in reason or "after-ticks" in reason for reason in executor.reasons()),
-            "every refusal names the loop's own Cmd shape (the whitelist does not intersect it)")
-    require(first == JOURNAL_CAPACITY, "the journal filled its ring exactly (no unbounded list)")
-    require(second == first, "the journal's SIZE is constant across a longer run (flat cost)")
-    require(refused_second > refused_first,
-            "the refusal COUNTER kept counting while the ring stayed bounded")
-    interpretation("the loop's Cmd is not a whitelisted shape, so the executor refuses every "
-                   "command the live loop emits: the honest measured state the effector unit "
-                   "reported, now exercised through a real session")
+    measured(f"the LIVE loop's own traffic: {refused_first} refusal(s) after session 1, "
+             f"{refused_second} after session 2, journal {first} then {second} -- the loop "
+             f"publishes no Cmd (a tick with no action is the honest outcome)")
+    require(refused_first == 0 and refused_second == 0,
+            "the subscribed executor is SILENT on a live tick (the loop emits no Cmd)")
+
+    probe = subscription_probe()
+    measured(f"subscription probe, {FLOOD} synthetic CMD envelopes per flood through the "
+             f"World's own `cen_out` seam: {probe['refused_first']} refused / ring "
+             f"{probe['journal_first']} after flood 1, {probe['refused_second']} refused / "
+             f"ring {probe['journal_second']} after flood 2 (capacity {JOURNAL_CAPACITY}); "
+             f"an accepted (read-file \"note.txt\") executed {probe['executed']}, workspace "
+             f"{probe['workspace']}; an UNSUBSCRIBED executor: refused {probe['idle'][0]}, "
+             f"ring {probe['idle'][1]}, executed {probe['idle'][2]}")
+    require(probe["refused_first"] == FLOOD and probe["journal_first"] > 0,
+            "a supplied executor is SUBSCRIBED: the synthetic CMD publish reaches it "
+            "through the World's own seam, shape by shape")
+    require(probe["accepted"] and probe["executed"] == 1,
+            "a whitelisted shape on the same edge EXECUTES (the door is an interpreter, "
+            "not a filter)")
+    require(probe["journal_first"] == JOURNAL_CAPACITY
+            and probe["journal_second"] == JOURNAL_CAPACITY,
+            "the journal ring stays BOUNDED at JOURNAL_CAPACITY under a flood (P33)")
+    require(probe["journal_last"].startswith("second-"),
+            "the ring keeps the NEWEST refusals (what a diagnosis reads)")
+    require(probe["refused_second"] > probe["refused_first"],
+            "the refusal COUNTER is monotone while the ring stays bounded (P34)")
+    require(all("emit" in reason for reason in probe["reasons"]),
+            "every refusal names the Cmd shape it refused (the whitelist does not "
+            "intersect it)")
+    require(probe["idle"] == (0, 0, 0),
+            "an UNSUBSCRIBED executor ignores the very same publish: nothing lands")
+    interpretation("AMENDED claim (#17): 'a supplied executor consumes THE LOOP'S OWN Cmd "
+                   "publish' -> 'a supplied executor consumes CMD envelopes on the loop's "
+                   "channel and an unsubscribed one does not; the loop itself publishes none "
+                   "on a tick'. The source of the traffic changed with the ruling, the "
+                   "invariant did not -- and the loop's silence is asserted, so this cannot "
+                   "drift back into a fake action unnoticed")
 
 
 # --------------------------------------------------------------------------- #

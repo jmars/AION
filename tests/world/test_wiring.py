@@ -268,14 +268,42 @@ def test_the_telemetry_row_raises_an_alarm() -> None:
     assert all("threshold" in event.payload for event in alarms)
 
 
-def test_the_executor_is_subscribed_and_refuses_the_loop_cmd() -> None:
-    out = _wired(12)
-    executor: Executor = out["executor"]
-    assert executor.refused == out["report"].admitted, (
-        "one Cmd per admitted tick, and every one of them refused by design")
-    assert executor.executed == 0
-    assert len(executor.workspace) == 0
-    assert all("emit" in reason or "after-ticks" in reason for reason in executor.reasons())
+def test_the_executor_is_subscribed_to_the_command_edge(tmp_path: Path) -> None:
+    """RE-DERIVED under the human's ruling: subscribed on the gate's own traffic.
+
+    The loop publishes no Cmd on a tick (an agent that does nothing is the honest
+    outcome), so the publish that proves the SUBSCRIPTION is this test's -- and the
+    test asserts the loop's silence in the same breath, so the two claims cannot
+    drift apart. An unsubscribed world ignoring the same publish is the other half.
+    """
+
+    def flood(world: World, count: int, *, tag: str) -> None:
+        async def run() -> None:
+            for index in range(count):
+                await world.bus.publish(
+                    "cen_out", cmd(f"(emit slot-{index})", id=f"{tag}-{index}"))
+
+        asyncio.run(run())
+
+    def session(root: Path, *, subscribed: bool) -> Executor:
+        root.mkdir()
+        executor = Executor(ExecutorConfig(root=root))
+        with World(SimConfig(ticks=4, level=2), state_dir=root / "state",
+                   executor=executor if subscribed else None) as world:
+            asyncio.run(world.wake(4))
+            assert executor.refused == 0, "the live loop publishes no Cmd to refuse"
+            flood(world, 8, tag="env")
+        return executor
+
+    subscribed = session(tmp_path / "subscribed", subscribed=True)
+    assert subscribed.refused == 8, (
+        "the synthetic CMD publish reached the SUBSCRIBED executor, shape by shape")
+    assert all("emit" in reason for reason in subscribed.reasons())
+    assert subscribed.executed == 0 and len(subscribed.workspace) == 0
+
+    idle = session(tmp_path / "idle", subscribed=False)
+    assert (idle.refused, len(idle.journal), idle.executed) == (0, 0, 0), (
+        "an UNSUBSCRIBED executor ignores the very same publish")
 
 
 def test_sleep_consults_the_vital_decision() -> None:

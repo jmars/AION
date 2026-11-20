@@ -6,7 +6,6 @@ from .world import (
     StubWorld,
     TraceHasher,
     WorldConfig,
-    cen_cmd,
     cen_invariant,
     cen_query,
     dmn_candidate,
