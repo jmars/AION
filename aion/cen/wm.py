@@ -54,7 +54,15 @@ from aion.prolog import PrologServer, QueryResult, split_sentences
 import re
 
 from .epoch import EpochBook
-from .translate import CenBackend, Translation, payload_text, subject_of, terms_from_text
+from .translate import (
+    Addressedness,
+    CenBackend,
+    Translation,
+    addressedness,
+    payload_text,
+    subject_of,
+    terms_from_text,
+)
 
 #: The file this module treats as immutable truth. Resolved from the package so
 #: a checkout with a moved ``aion/`` still finds it.
@@ -295,6 +303,34 @@ class WorkingMemory:
         self.server.assertz(term, epoch=epoch)
         self._asserted.append(term)
         return epoch
+
+    # -- the response judgment ------------------------------------------- #
+    def addressedness(self, text: str, *, judge: Any = None) -> Addressedness:
+        """WAS I ADDRESSED? -- asked in the goal-forming path, with memory's evidence.
+
+        WHY the CEN and not the DMN (design §3): the judgment is a DISCRETE CHOICE
+        about what to do, and the goal-forming path is where discrete choice lives.
+        The prose is scored by the Judge's own novelty/relevance (``judge``), and
+        the UNCERTAINTY is this working memory's: how little the store can say about
+        the speaker. No hit for the utterance means nothing is known about who is
+        talking, which is what makes a question about the SOURCE the highest-scoring
+        thing the loop could ask (§9 step 3) rather than an invention.
+
+        Retrieval here is the same store and the same cosine ranking a reduction
+        uses, and it TOUCHES nothing: this is a read, not access-as-write.
+        """
+
+        novelty = relevance = 0.0
+        if judge is not None:
+            semvec = judge.score_payload(text)
+            novelty, relevance = float(semvec.novelty), float(semvec.relevance)
+        uncertainty = 1.0
+        if self.store is not None and len(self.store) > 0:
+            hits = self.retrieve(text, 1)
+            if hits:
+                uncertainty = max(0.0, 1.0 - float(hits[0][1]))
+        return addressedness(text, novelty=novelty, relevance=relevance,
+                             uncertainty=uncertainty)
 
     # -- retrieval -------------------------------------------------------
     def retrieve(self, text: str, k: int) -> tuple[tuple[str, float], ...]:

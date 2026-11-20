@@ -33,7 +33,21 @@ from aion.memory.codecs import ReconsolidationPolicy
 from aion.memory.search import EMBED_DIM, cosine_topk, hashing_embed
 from aion.memory.store import KEY_DIM, VALUE_DIM, MemoryStore, Slot
 from aion.sim.world import SimConfig, World
-from aion.training.curriculum import Curriculum, SeededDmn, code_key
+from aion.training.curriculum import Curriculum, FixtureDmnWorkload, code_key
+
+
+def _workload(curriculum: "Curriculum") -> "FixtureDmnWorkload":
+    """The CPU tier's WORKLOAD, asked for EXPLICITLY (#1125).
+
+    These claims are about the CACHE (the epoch book, the table stamps, the stale
+    guard): they need questions that RECUR, and a driven DMN asks a new one every
+    time by design. The fixture is the measurement infrastructure for exactly this,
+    and naming it here is the demotion's whole rule.
+    """
+
+    from aion.dmn.generator import DmnConfig, FixtureDmn
+
+    return FixtureDmnWorkload(FixtureDmn(DmnConfig(seed=0)), curriculum, level=2)
 
 
 def _slot(slot_id: str, text: str, *, priority: float = 1.0,
@@ -322,8 +336,9 @@ def test_a_slot_epoch_above_the_clock_does_not_kill_the_table(tmp_path):
     """
 
     with tempfile.TemporaryDirectory(prefix="aion-feed-table-") as directory:
+        curriculum = Curriculum()
         with World(SimConfig(ticks=48, level=2), state_dir=directory,
-                   curriculum=Curriculum()) as world:
+                   curriculum=curriculum, seeded_dmn=_workload(curriculum)) as world:
             world.curriculum.ingest(world.store, level=2, epoch=0)
             # The live tier's measured condition: a reconsolidated slot whose
             # epoch is above every clock value this session will reach (the CPU
@@ -363,8 +378,9 @@ def test_the_stale_guard_counts_a_table_older_than_a_later_write(tmp_path, monke
     from aion.cen.epoch import InvalidationDecision
 
     with tempfile.TemporaryDirectory(prefix="aion-feed-stale-") as directory:
+        curriculum = Curriculum()
         with World(SimConfig(ticks=12, level=2), state_dir=directory,
-                   curriculum=Curriculum()) as world:
+                   curriculum=curriculum, seeded_dmn=_workload(curriculum)) as world:
             world.curriculum.ingest(world.store, level=2, epoch=0)
             report = asyncio.run(world.wake(12))
             goal = next(row["goal"] for row in world.day if row["goal"])
@@ -430,7 +446,7 @@ def test_the_session_rewrites_memory_and_does_not_grow_the_working_set(fed_world
 def test_the_generator_is_conditioned_on_the_material_it_was_handed():
     """The fake sees the same decoded bytes the live seat's prompt carries."""
 
-    dmn = SeededDmn(dmn=None, curriculum=Curriculum(), level=2,
+    dmn = FixtureDmnWorkload(dmn=None, curriculum=Curriculum(), level=2,
                     topics=("cand_1", "cand_2"))
     material = ("the channels carry typed envelopes", "the guard denies a tag at a sink")
     envelope = dmn.emit(0, context=material)
@@ -442,7 +458,7 @@ def test_the_generator_is_conditioned_on_the_material_it_was_handed():
 
 
 def test_the_topic_draw_is_held_for_the_focus_window_and_falls_back_to_the_rotation():
-    dmn = SeededDmn(dmn=None, curriculum=Curriculum(), level=2,
+    dmn = FixtureDmnWorkload(dmn=None, curriculum=Curriculum(), level=2,
                     topics=("cand_1", "cand_2", "cand_3"), focus=8)
     # Material that DOES associate with the bank: the draw follows it and holds it
     # for the whole focus window, so the question recurs and the table can serve it.

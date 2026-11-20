@@ -215,6 +215,96 @@ def payload_text(payload: Any) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# WAS I ADDRESSED? -- the response-worthiness judgment (design §3, §9)
+# --------------------------------------------------------------------------- #
+
+#: The surface that makes an utterance an ADDRESS to this loop: a second-person
+#: form or a greeting. The CPU tier's marker, MEASURED against the shipped
+#: fixtures (``tests/cen``): a line carrying one of these plus the Judge's novelty
+#: clears the threshold; an alarm line, a rotation line or a bare statement does
+#: not, and neither is a speaker.
+_ADDRESS_WORDS = re.compile(
+    r"\b(?:you|your|yours|yourself|hello|hi|hey|anyone|anybody|somebody there)\b")
+
+#: The weights of the judgment. The MARKER dominates because it is the only part
+#: that names a speaker; novelty and relevance are the Judge's own outputs (§3:
+#: "the calibrated novelty/relevance outputs already exist as features"), which is
+#: what makes an unexpected address outrank an expected one.
+W_ADDRESS = 0.55
+W_NOVELTY = 0.30
+W_RELEVANCE = 0.15
+ADDRESS_THRESHOLD = 0.55
+
+#: The belief an addressed event implies -- the SUBJECT of the judgment (§9):
+#: an agent out there, unknown, wanting something. Not the string that was heard.
+ADDRESSED_THEORY = "someone is talking to me"
+
+
+@dataclass(frozen=True)
+class Addressedness:
+    """The response-worthiness judgment: was that addressed to ME, by a SPEAKER?
+
+    ADDRESSEDNESS IS A BELIEF, NOT A BOOLEAN (§9): the answer carries the minimal
+    THEORY the event implies (``someone is talking to me``) and how little is known
+    about the SOURCE -- so the DMN can be curious about the speaker rather than
+    about a string. ``novelty``/``uncertainty`` are what the working set scores a
+    speaker subject with; ``uncertainty`` is 1.0 when the store can answer nothing
+    about who this is, which is what makes "who is that?" the highest-scoring
+    question the loop can ask (§9 step 3).
+    """
+
+    addressed: bool
+    score: float
+    theory: str = ""
+    novelty: float = 0.0
+    uncertainty: float = 1.0
+    why: str = ""
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "addressed": self.addressed, "score": round(self.score, 6),
+            "theory": self.theory, "novelty": round(self.novelty, 6),
+            "uncertainty": round(self.uncertainty, 6), "why": self.why,
+        }
+
+
+def addressedness(
+    text: str,
+    *,
+    novelty: float = 0.0,
+    relevance: float = 0.0,
+    uncertainty: float = 1.0,
+    threshold: float = ADDRESS_THRESHOLD,
+) -> Addressedness:
+    """Score ``text`` for being addressed to this loop, by a speaker with wants.
+
+    A judgment, not a parser: the marker says a speaker is named, and the Judge's
+    novelty/relevance say whether this is a speaker worth turning to. The result is
+    a REAL answer either way -- "not addressed" is how an alarm, a rotation line or
+    a memory's own material stays a subject rather than becoming a request.
+    """
+
+    canon = canonicalise(text)
+    marker = 1.0 if _ADDRESS_WORDS.search(canon) else 0.0
+    score = clip01(W_ADDRESS * marker + W_NOVELTY * clip01(novelty)
+                   + W_RELEVANCE * clip01(relevance))
+    why = (f"marker={marker:.2f} novelty={novelty:.3f} relevance={relevance:.3f} "
+           f"-> {score:.3f} (threshold {threshold:.2f})")
+    return Addressedness(
+        addressed=bool(marker) and score >= threshold,
+        score=score,
+        theory=ADDRESSED_THEORY if marker else "",
+        novelty=float(clip01(novelty)),
+        uncertainty=float(clip01(uncertainty)),
+        why=why,
+    )
+
+
+def clip01(value: float) -> float:
+    return 0.0 if value < 0.0 else 1.0 if value > 1.0 else float(value)
+
+
+# --------------------------------------------------------------------------- #
 # FakeCen: deterministic canonical rules
 # --------------------------------------------------------------------------- #
 

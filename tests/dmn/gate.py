@@ -32,10 +32,11 @@ if str(AION) not in sys.path:
     sys.path.insert(0, str(AION))
 
 from aion.dmn.feed import fold, make_feed                      # noqa: E402
+from aion.dmn.generator import DmnConfig, FixtureDmn          # noqa: E402
 from aion.memory.search import cosine_topk, hashing_embed      # noqa: E402
 from aion.memory.store import KEY_DIM, MemoryStore, Slot       # noqa: E402
 from aion.sim.world import SimConfig, World                    # noqa: E402
-from aion.training.curriculum import Curriculum, code_key      # noqa: E402
+from aion.training.curriculum import Curriculum, FixtureDmnWorkload, code_key      # noqa: E402
 
 TICKS = 220
 LEVEL = 2
@@ -66,8 +67,14 @@ def main() -> int:
     head("[1/4] one seeded session, on an ingested store")
     curriculum = Curriculum()
     with tempfile.TemporaryDirectory(prefix="aion-feed-") as directory:
+        # THE FIXTURE WORKLOAD, ASKED FOR EXPLICITLY (#1125): this gate's claims are
+        # about the FEED (retrieve, decode, carry, reconsolidate) on a session whose
+        # questions RECUR -- the driven DMN asks a new one every time and would make
+        # the reconsolidation counts a property of its curiosity instead of the edge.
         with World(SimConfig(ticks=TICKS, level=LEVEL), state_dir=directory,
-                   curriculum=curriculum) as world:
+                   curriculum=curriculum,
+                   seeded_dmn=FixtureDmnWorkload(FixtureDmn(DmnConfig(seed=0)),
+                                                 curriculum, level=LEVEL)) as world:
             added = world.curriculum.ingest(world.store, level=LEVEL, epoch=0)
             slots_before = len(world.store)
             report = asyncio.run(world.wake(TICKS))

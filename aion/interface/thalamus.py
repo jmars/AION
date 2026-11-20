@@ -118,6 +118,7 @@ __all__ = [
     "WakeDecision",
     "arousal_of",
     "drain_budget",
+    "ease_arousal",
     "salience_of",
     "shorten_tau_to",
 ]
@@ -457,6 +458,26 @@ def arousal_of(state: Any) -> float:
     if not math.isfinite(norm) or norm <= 0.0:
         return 0.0
     return 1.0 - math.exp(-norm / AROUSAL_SCALE)
+
+
+def ease_arousal(previous: float, raw: float, *, quiet: bool) -> float:
+    """One step of the alertness: the ODE's own reading when awake, an ease when quiet.
+
+    ``raw`` is :func:`arousal_of` on this tick's state. AWAKE (something crossed)
+    the relay hands the ODE's own reading back undecayed -- the size of the wake is
+    whatever the state produced. QUIET, the alertness is its OWN state and this
+    spends ONE step of it toward rest, ``0.5 ** (1 / QUIET_HALF_LIFE)`` per tick.
+
+    ``min(previous, raw)`` keeps the ease under the reading it eases, which is what
+    puts a system at rest the moment the ODE's state is reset: a sleeping system is
+    not aroused by yesterday's trajectory. The rule lives HERE as one function
+    because TWO readers apply it -- the relay (its drain/alertness, ``read_arousal``)
+    and the world (the DMN's cadence, ``sim/world.py``) -- and a second copy with a
+    different constant would be two claims about one state.
+    """
+
+    eased = min(float(previous), float(raw)) * 0.5 ** (1.0 / QUIET_HALF_LIFE)
+    return float(raw) if not quiet else eased
 
 
 def drain_budget(arousal: float) -> int:
@@ -829,9 +850,9 @@ class Thalamus:
             self.arousal_raw = 1.0 - math.exp(-raw / self.arousal_scale)
         if self.quiet == 0:
             # AWAKE this tick: any event at all and the ODE's own reading is back.
-            self.arousal = self.arousal_raw
+            self.arousal = ease_arousal(self.arousal, self.arousal_raw, quiet=False)
         else:
-            self.arousal = min(self.arousal, self.arousal_raw) * 0.5 ** (1.0 / QUIET_HALF_LIFE)
+            self.arousal = ease_arousal(self.arousal, self.arousal_raw, quiet=True)
         return self.arousal
 
     def _fire_due(self, tick: int) -> list[Event]:

@@ -2,7 +2,7 @@
 
 ``World`` reads exactly two things from its generator: ``.lines`` (the content
 the sensory edge draws a stimulus line from) and ``.emit(tick, retrieved=,
-epoch=)`` (the CANDIDATE envelope). ``training.curriculum.SeededDmn`` is the CPU
+epoch=)`` (the CANDIDATE envelope). ``training.curriculum.FixtureDmnWorkload`` is the CPU
 tier's implementation of that seam -- a template bank conditioned on a topic and
 a destination that DWELL, so questions recur and a table-hit ratio means
 something. This class is the same conditioning with a LIVE model in place of the
@@ -32,7 +32,7 @@ from typing import Any, Sequence
 
 from aion.bus.envelope import CandidatePayload, Envelope, Kind, Node
 from aion.guard.tags import build_envelope
-from aion.training.curriculum import Curriculum, SeededDmn
+from aion.training.curriculum import Curriculum, FixtureDmnWorkload
 
 _SYSTEM = (
     "You are the DMN, the associative generator of a cognitive loop. You emit ONE "
@@ -58,7 +58,7 @@ SHAPES: tuple[str, ...] = (
 
 @dataclass
 class LiveSeededDmn:
-    """``SeededDmn``'s conditioning, with a live DMN emitting the candidate.
+    """``FixtureDmnWorkload``'s conditioning, with a live DMN emitting the candidate.
 
     ``accepts_image``: the live seat renders the reference the ODE admitted
     into its prompt as the ``image_url`` content part (``VllmDmn.emit``), so
@@ -118,7 +118,7 @@ class LiveSeededDmn:
         seed = self.invariant.strip() or "none yet"
         # THE MEMORY FEED (edges 10/11). What the store returned for this tick's
         # context key is ASSOCIATION MATERIAL, in the seat's own prompt: the CPU
-        # tier's SeededDmn receives the same lines (and rides them on the payload's
+        # tier's FixtureDmnWorkload receives the same lines (and rides them on the payload's
         # seed), so both tiers are conditioned on the same decoded bytes. The
         # material is CONTEXT, never an instruction: the seat still emits one
         # question in the shape the translator reads, and the retrieved text is
@@ -179,4 +179,4 @@ def topics_from_docs(texts: Sequence[str]) -> tuple[str, ...]:
     generator conditioned on two different corpora.
     """
 
-    return SeededDmn.topics_from(texts)
+    return FixtureDmnWorkload.topics_from(texts)

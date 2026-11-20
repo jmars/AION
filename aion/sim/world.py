@@ -656,8 +656,14 @@ def monitor_divergences(
     if not records:
         return ("no ticks at all: an empty session is a divergence",)
     window = list(records[-distinct_window:])
-    distinct = len({record.emission for record in window})
-    if distinct < distinct_floor:
+    spoken = [record for record in window if record.emission]
+    distinct = len({record.emission for record in spoken})
+    # A SILENT WINDOW HAS NO DISTRIBUTION TO COLLAPSE. An emission is now a DECISION
+    # (design §2), so a window can hold fewer emissions than the floor -- that is a
+    # CADENCE fact (the DMN's own counters report it), and scoring it as a mode
+    # collapse would make every quiet session a divergence. The monitor still fires
+    # on a real collapse: enough emissions, too few of them distinct.
+    if len(spoken) >= distinct_floor and distinct < distinct_floor:
         events.append(
             f"mode collapse: {distinct} distinct DMN emissions in the last "
             f"{distinct_window} ticks (floor {distinct_floor})"
@@ -671,7 +677,10 @@ def monitor_divergences(
                 f"{cadence_sustain} ticks ending {record.tick}"
             )
             break
-    if not any(record.admitted for record in records):
+    # A DEADLOCK IS A GATE THAT REFUSED, not a gate nobody asked: a session whose
+    # DMN emitted nothing offered the gate nothing, and silence is lawful.
+    if (any(record.emission for record in records)
+            and not any(record.admitted for record in records)):
         events.append("gate deadlock: no tick admitted in the session")
     worst = max(records, key=lambda record: record.h_norm)
     if worst.h_norm > h_limit:
@@ -753,14 +762,14 @@ class World:
         from ..cen.epoch import EpochBook, EpochClock
         from ..cen.translate import FakeCen
         from ..cen.wm import WorkingMemory
-        from ..dmn.generator import DmnConfig, FixtureDmn
+        from ..dmn.generator import DmnConfig, DrivenDmn, FixtureDmn
         from ..judge.head import Judge
         from ..memory.search import hashing_embed
         from ..memory.store import MemoryStore
         from ..prolog.server import PrologServer
         from ..regulator.ode import NeuralODERegulator
         from ..sleep.cycle import Recalibration, TableLRU
-        from ..training.curriculum import Curriculum, SeededDmn, code_key
+        from ..training.curriculum import Curriculum, FixtureDmnWorkload, code_key
         from ..training.free_energy import FreeEnergyLog, FreeEnergyMeter
         from ..training.train_loop import DecisionPolicy
 
@@ -779,17 +788,24 @@ class World:
         self.curriculum = curriculum if curriculum is not None else Curriculum()
         self.curriculum.level = int(self.config.level)
         self.dmn = FixtureDmn(DmnConfig(seed=self.config.dmn_seed))
-        # The generator seam, injected or built. A supplied ``seeded_dmn`` is what
-        # the real tier uses to put a LIVE generator behind the same two attributes
-        # this class reads (``.lines`` for the stimulus edge, ``.emit`` for the
-        # emission); the default is unchanged, so the CPU tier's golden hash is
-        # untouched.
+        self.judge = judge if judge is not None else Judge(seed=self.config.judge_seed)
+        # THE DMN SEAM, and the default is THE DRIVEN DMN (#1125): emission is a
+        # DECISION -- a working set of recent subjects, curiosity scoring the pool,
+        # a threshold, and silence when nothing scores. The fixed cycle it replaced
+        # (``FixtureDmnWorkload``) survives as the CPU tier's WORKLOAD: a caller that
+        # measures the machinery AROUND the DMN -- the feed, the relay, the drain, the
+        # dream, the e2e's day shape -- supplies it EXPLICITLY, because a measurement
+        # infrastructure has to be a constant of the code and a mind is not.
+        #
+        # A supplied ``seeded_dmn`` is also what the real tier uses to put a LIVE
+        # generator behind the same two attributes this class reads (``.lines`` for
+        # the stimulus edge, ``.emit`` for the emission).
         self.seeded_dmn = (
             seeded_dmn
             if seeded_dmn is not None
-            else SeededDmn(self.dmn, self.curriculum, level=int(self.config.level))
+            else DrivenDmn(judge=self.judge, curriculum=self.curriculum,
+                           level=int(self.config.level), seed=self.config.dmn_seed)
         )
-        self.judge = judge if judge is not None else Judge(seed=self.config.judge_seed)
         self.regulator = (
             regulator
             if regulator is not None
@@ -924,6 +940,15 @@ class World:
         self.purges = 0
         #: The last attention the relay handed this world (None with no thalamus).
         self.attention: Any = None
+        #: The response-worthiness judgment on the last crossing (None: nothing was
+        #: heard). Recorded by the tick, PRINTED by the surfaces, never acted on by
+        #: anything but the DMN's pool.
+        self.attention_addressed: Any = None
+        #: The alertness the DMN's cadence is read from: the SAME eased reading the
+        #: relay keeps (``interface.thalamus.ease_arousal``, one function, two
+        #: readers). Held here -- not read off the relay -- so a world with no relay
+        #: and a world with an idle one agree tick for tick.
+        self.arousal = 0.0
 
     # -- lifecycle ---------------------------------------------------------- #
     def close(self) -> None:
@@ -1149,18 +1174,38 @@ class World:
         if attention is not None and attention.texts:
             feed_context = "\n".join((feed_context, *attention.texts))
         retrieval = self.feed.retrieve(feed_context) if self.feed is not None else None
-        candidate_env = self._candidate(tick, epoch, ts, retrieval)
-        candidate = candidate_env.payload
+        # THE RESPONSE-WORTHINESS JUDGMENT (design §3/§9) is asked HERE, on the tick's
+        # CROSSINGS and on nothing else: an event that was merely queued, held or
+        # quarantined is not an address, and the relay's own texts are the only
+        # thing that can be one. The judgment is the CEN's (``cen/wm.py``: the
+        # goal-forming path owns discrete choice); what this tick does with it is
+        # hand the DMN a SUBJECT -- a speaker, unknown, wanting something (the
+        # theory the event implies), not the string that was heard.
+        crossed = tuple(attention.texts) if attention is not None else ()
+        addressed = None
+        if crossed and self.wm is not None:
+            addressed = self.wm.addressedness(" ".join(crossed), judge=self.judge)
+        self.attention_addressed = addressed
+        candidate_env = self._candidate(tick, epoch, ts, retrieval, crossed=crossed)
+        candidate = candidate_env.payload if candidate_env is not None else None
 
-        # 2. the Judge scores the candidate
-        semvec = self.judge.score_payload(candidate.text)
-        await self._pub(
-            "jev_out", kind=Kind.SEMVEC, payload=semvec.to_payload(), src=Node.JEV,
-            dst=Node.ODE, ts=ts, epoch=epoch, declared=GuardTag.DERIVED,
-        )
+        # 2. the Judge scores the candidate -- when the loop said something. A SILENT
+        #    tick (design §2: the emission is a DECISION) has no new candidate to
+        #    score, so the JEV publishes nothing and the ODE steps on the loop's last
+        #    read: the stream of thought continues, no new thought is made.
+        silent = candidate is None
+        if silent:
+            semvec = self._last_semvec
+        else:
+            semvec = self.judge.score_payload(candidate.text)
+            await self._pub(
+                "jev_out", kind=Kind.SEMVEC, payload=semvec.to_payload(), src=Node.JEV,
+                dst=Node.ODE, ts=ts, epoch=epoch, declared=GuardTag.DERIVED,
+            )
         self._last_semvec = semvec
 
         # 3. the regulator takes ONE step with this tick's u
+        from ..interface.thalamus import arousal_of, ease_arousal
         from ..regulator.ode import TickInputs
 
         inputs = TickInputs.from_values(
@@ -1172,6 +1217,16 @@ class World:
             # Arousal is READ off the state the ODE just produced; it scales the
             # NEXT tick's queue depth (the sensory edge runs before the solve).
             self.thalamus.read_arousal(readout)
+        # THE DMN'S CADENCE SIGNAL (design §4). The world holds the SAME eased
+        # reading the relay keeps -- ``ease_arousal`` is one function and both apply
+        # it -- so a world with NO relay and a world with an IDLE one agree tick for
+        # tick, which is what keeps "an unwired world is byte-identical to one with
+        # an idle relay" a property rather than a coincidence. With a relay the two
+        # values are equal by construction; without one this is where the alertness
+        # still lives, because a cadence that needed a relay would make the DMN's
+        # quiet a property of the WIRING instead of a property of the loop.
+        self.arousal = ease_arousal(self.arousal, arousal_of(readout),
+                                    quiet=not crossed)
         if readout.h_norm > H_NORM_LIMIT:
             divergences.append(f"ODE state blow-up at tick {tick}: |h|={readout.h_norm:.3f}")
 
@@ -1184,8 +1239,11 @@ class World:
             dst=Node.CEN, ts=ts, epoch=epoch,
         )
         action = self.policy.act()
+        # A SILENT tick admits nothing, whatever the stale read decides: there is no
+        # candidate to reduce, so a route to the CEN would be a reduction of nothing.
         admitted = (
-            decision.route is not None
+            not silent
+            and decision.route is not None
             and decision.route.value == "CEN"
             and decision.admission_score >= self.admission_bar(action)
             and not decision.sensory_mask
@@ -1253,18 +1311,23 @@ class World:
         #     limit caps how often one memory may be rewritten. A static read is
         #     what this replaces: the same slots fed back unchanged forever.
         blends: list[Any] = []
+        emission_text = candidate.text if candidate is not None else ""
         if retrieval is not None:
             blends = list(self.feed.reconsolidate(
-                retrieval, f"{feed_context}\n{candidate.text}", self.access_clock,
+                retrieval, f"{feed_context}\n{emission_text}", self.access_clock,
                 book=self.book,
             ))
 
         # 6. measure: the load this tick produced, the free energy it cost
+        # A SILENT TICK QUEUED NOTHING, so ``pending`` is 0 on it: the channel reads
+        # "was something left queued", and silence is not a backlog. (``miss`` is
+        # already 0 for it -- a silent tick's ``record_extra["goal"]`` is None, which
+        # ``_load_vector`` scores as no goal ASKED, not as a goal missed.)
         load = self._load_vector(
             goal=record_extra["goal"],
             inferences=record_extra["inferences"],
             goal_size=record_extra["goal_size"],
-            pending=0 if admitted else 1,
+            pending=0 if (admitted or silent) else 1,
         )
         measurement = self.meter.observe(
             tick,
@@ -1273,7 +1336,7 @@ class World:
             proof_ok=(record_extra["ok"] if admitted else None),
             conf=(semvec.conf if admitted else None),
             envelopes=sum(self._tick_counts.values()),
-                emission_chars=len(candidate.text),
+                emission_chars=len(emission_text),
         )
         if self.fe_log is not None:
             self.fe_log.record(measurement)
@@ -1325,14 +1388,15 @@ class World:
             relevance=semvec.relevance,
             safety=semvec.safety,
             envelopes=sum(self._tick_counts.values()) or 0,
-                emission_chars=len(candidate.text),
+                emission_chars=len(emission_text),
             depth=depth,
             h_norm=round(float(readout.h_norm), 9),
             table_hit=bool(record_extra["table_hit"]),
             stale=bool(record_extra["stale"]),
             inferences=int(record_extra["inferences"]),
             invariant=invariant,
-            emission=hashlib.blake2b(candidate.text.encode("utf-8"), digest_size=8).hexdigest(),
+            emission=(hashlib.blake2b(emission_text.encode("utf-8"), digest_size=8).hexdigest()
+                      if emission_text else ""),
             image=(image.id if image is not None else None),
         )
         self.day.append(
@@ -1360,6 +1424,10 @@ class World:
                 # gate admitted it, and the reference the DMN was actually
                 # conditioned on (the LATCH -- the last admitted one).
                 "image": image.as_dict() if image is not None else None,
+                # THE RESPONSE-WORTHINESS JUDGMENT (§3/§9), when a crossing asked
+                # it: the score, the theory it implied, and how little the loop knows
+                # about the speaker. None on a tick that crossed nothing.
+                "addressed": addressed.as_dict() if addressed is not None else None,
                 "image_admitted": bool(image is not None and admitted),
                 "dmn_image": (
                     self._admitted_image.id if self._admitted_image is not None else None
@@ -1386,11 +1454,19 @@ class World:
         return min(1.0, max(0.0, base * (chosen / 0.5)))
 
     def _candidate(self, tick: int, epoch: int, ts: float,
-                   retrieval: Any = None) -> Envelope:
-        """The DMN's emission, seeded by the invariant and the retrieved material."""
+                   retrieval: Any = None,
+                   crossed: tuple[str, ...] = ()) -> Envelope | None:
+        """The DMN's emission -- or ``None``, a tick the loop said nothing on.
+
+        ``None`` is THE DECISION (design §2), not an error: the driven DMN ranks its
+        working set, and a pool that does not clear the threshold (or a floor that
+        has not elapsed) emits nothing. The tick still runs -- the relay pumps, the
+        ODE steps, memory answers -- which is what "quiet is never silent" means
+        mechanically: the stream of thought continues, the SPEECH does not.
+        """
 
         from ..bus.envelope import CandidatePayload
-        from ..dmn.generator import FixtureDmn  # noqa: F401  (kept for the seam's type)
+        from ..dmn.generator import DrivenDmn, FixtureDmn  # noqa: F401  (the seam's types)
 
         material = retrieval.material() if retrieval is not None else ()
         # ``retrieved=()`` on the WIRE, and the used ids on the RECORD. The payload
@@ -1401,7 +1477,7 @@ class World:
         #
         # THE IMAGE EDGE (#19). The reference handed over is the LAST ONE THE GATE
         # ADMITTED, and it is offered only to a seam that DECLARES ``accepts_image``
-        # -- every shipped seam does: ``SeededDmn`` records the ID on the seed (the
+        # -- every shipped seam does: ``FixtureDmnWorkload`` records the ID on the seed (the
         # template's prose is the translator's vocabulary, so the picture never
         # enters it), ``LiveSeededDmn`` hands it to the seat, which renders the
         # bytes into its prompt or refuses without a configured root, and
@@ -1411,7 +1487,24 @@ class World:
         emit_kwargs: dict[str, Any] = {"retrieved": (), "epoch": epoch, "context": material}
         if self._admitted_image is not None and getattr(self.seeded_dmn, "accepts_image", False):
             emit_kwargs["image"] = self._admitted_image
+        if getattr(self.seeded_dmn, "driven", False):
+            # THE DRIVEN SEAM's four extra inputs, declared by ``driven = True`` the
+            # way ``accepts_image`` is declared: the tick's subjects (what crossed and
+            # what memory offered), the alertness its cadence is read from, the load
+            # its curiosity is bounded by, and the response judgment. A workload or a
+            # live seat declares nothing here and is handed exactly the kwargs it
+            # was handed before.
+            emit_kwargs.update(
+                crossed=tuple(crossed),
+                material=tuple(material),
+                arousal=float(self.arousal),
+                load=(sum(self._last_load) / len(self._last_load)
+                      if self._last_load else 0.0),
+                addressed=self.attention_addressed,
+            )
         base = self.seeded_dmn.emit(tick, **emit_kwargs)
+        if base is None:
+            return None
         payload = base.payload
         seed_line = ""
         if self.depth < self.config.recursion_bound:
@@ -1727,6 +1820,21 @@ class World:
             # h is reset at the boundary, so arousal is re-read from the reset
             # state: a sleeping system is not "aroused" by yesterday's trajectory.
             self.thalamus.read_arousal(self.h)
+        # THE ALERTNESS IS RE-READ FROM THE RESET STATE, exactly as the relay's is:
+        # a sleeping system is not aroused by yesterday's trajectory, so the next
+        # session starts the driven DMN at its slowest cadence.
+        from ..interface.thalamus import arousal_of, ease_arousal
+
+        self.arousal = ease_arousal(self.arousal, arousal_of(self.h), quiet=True)
+        # WHAT SLEEP MADE PERMANENT IS A SUBJECT (design §1's fourth source): a
+        # promoted rule's goal enters the working set, so the next session's
+        # curiosity can be about what the day proved. A workload declares no
+        # ``remember``, so nothing happens for it and its cycle is unchanged.
+        remember = getattr(self.seeded_dmn, "remember", None)
+        if remember is not None:
+            for rule in getattr(report, "promoted", ()) or ():
+                remember(getattr(rule, "goal", "") or "", source="goal",
+                         epoch=int(self.clock.epoch), tick=len(self.day))
         self.recalibration = report.recalibration
         self.depth = 0
         self.invariant = "(invariant genesis none)"

@@ -533,7 +533,14 @@ def section_provenance() -> None:
 
 
 def section_default() -> None:
-    head("[0/7] the default path is untouched (no kwarg, no corpus, no relay)")
+    head("[0/7] the default path: no kwarg, no corpus, no relay -- and the DRIVEN DMN")
+    # THE ONE THING THIS UNIT CHANGED ABOUT THE DEFAULT, stated where a reader meets
+    # it first: an unwired world now runs the DRIVEN DMN (ledger #1125 -- the fixed
+    # cycle is a workload, never a default). Its invariants are unchanged (no
+    # executor, no corpus, one sensory envelope per tick, no image on the wire), and
+    # its BEHAVIOUR changed by design: emission is a decision, so a world with
+    # nothing to think about is silent and a world with material admits. Both halves
+    # are asserted, because "the default loop still runs" is now two claims.
     with tempfile.TemporaryDirectory(prefix="aion-world-default-") as directory:
         config = SimConfig(ticks=6)
         require((config.image_period, config.cmd_deferral) == (0, 0),
@@ -547,6 +554,8 @@ def section_default() -> None:
 
             world.bus.subscribe("sensory", capture)
             report = asyncio.run(world.wake(6))
+    require(getattr(world.seeded_dmn, "driven", False),
+            "the default DMN is the DRIVEN one (the workload must be asked for)")
     require(world.executor is None and world.image_corpus == (),
             "an unwired world has no executor and no corpus")
     require(report.images_admitted == 0 and report.images_refused == 0,
@@ -555,7 +564,32 @@ def section_default() -> None:
             "the sensory payload's shape is unchanged when no image rides it")
     require(all(row["image"] is None for row in world.day),
             "no day row carries a reference")
-    require(report.admitted > 0, "the default loop still runs and admits")
+    require(len(world.day) == 6, "the default loop ticks once per tick")
+    measured(f"an empty-store default world: {len(report.records)} tick(s), "
+             f"{sum(1 for row in world.day if row['candidate'] is not None)} "
+             f"emission(s), {report.admitted} admitted -- nothing to think about, so "
+             f"nothing was said (design §2)")
+    require(report.admitted == 0 and not any(
+        row["candidate"] is not None for row in world.day),
+        "an empty pool is SILENT (silence is lawful; there was no subject)")
+
+    # AND WITH SOMETHING TO THINK ABOUT IT RUNS AND ADMITS: the same default path,
+    # the L2 store ingested, sixty ticks -- the layer-2 session every gate drives.
+    with tempfile.TemporaryDirectory(prefix="aion-world-default-l2-") as directory:
+        with World(SimConfig(ticks=60, level=2), state_dir=directory) as world:
+            world.curriculum.ingest(world.store, level=2, epoch=0)
+            report = asyncio.run(world.wake(60))
+            spoken = [row for row in world.day if row["candidate"] is not None]
+            require(report.admitted > 0,
+                    f"the default loop runs and admits on its own store "
+                    f"({report.admitted} tick(s) admitted)")
+            require(len(spoken) >= 60 // 8,
+                    f"the driven DMN speaks at its cadence floor on a quiet stretch "
+                    f"({len(spoken)} emission(s) in 60 ticks)")
+            measured(f"level-2 default world: {len(spoken)} emission(s) in 60 ticks, "
+                     f"{report.admitted} admitted, arousal {world.arousal:.4f}, "
+                     f"{len(world.seeded_dmn.subjects)} subject(s) held")
+            print("\n".join(world.seeded_dmn.as_lines()))
 
 
 def main() -> int:

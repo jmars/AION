@@ -76,6 +76,12 @@ for _path in (AION, AION / "real"):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
+from aion.cen.translate import ADDRESSED_THEORY  # noqa: E402
+from aion.dmn.generator import (  # noqa: E402
+    ADDRESSED_TEMPLATES,
+    emission_period,
+    subject_token,
+)
 from aion.interface.thalamus import Event, EventClass  # noqa: E402
 
 import chat as chat_surface  # noqa: E402  (real/chat.py: the driver, not package code)
@@ -112,17 +118,26 @@ def _rows(session: chat_surface.Chat) -> list[tuple[object, ...]]:
 
     ``retrieved`` is the set the feed returned for this tick's context key and
     ``association`` the material the DMN was conditioned on, decoded from those
-    slots; ``candidate.text``/``seed`` are the emission and the CPU tier's
-    conditioning channel. A CROSSED event is allowed to move the first two (it
-    joins the key); the emission's prose and seed are the loop's own and must not
-    carry the event's words.
+    slots; ``candidate.text``/``seed`` are the emission and its conditioning channel.
+    A SILENT tick (design §2: the emission is a decision) has no candidate, and it is
+    reported as ``""``/``""`` rather than skipped: the day has one row per tick, and
+    a reader has to be able to see the difference between "said nothing" and "no
+    row".
     """
 
     return [
         (tuple(row["retrieved"]), tuple(row["association"]),
-         row["candidate"].text, row["candidate"].seed)
+         (row["candidate"].text if row["candidate"] is not None else ""),
+         (row["candidate"].seed if row["candidate"] is not None else ""))
         for row in session.world.day
     ]
+
+
+def _emissions(session: chat_surface.Chat) -> list[tuple[int, str]]:
+    """(tick, text) for every tick the loop SAID something on."""
+
+    return [(row["tick"], row["candidate"].text)
+            for row in session.world.day if row["candidate"] is not None]
 
 
 # --------------------------------------------------------------------------- #
@@ -231,16 +246,30 @@ def test_a_line_that_never_crosses_reaches_nothing() -> None:
         "reached the key, which the quarantine exists to prevent")
 
 
-def test_a_crossed_line_reaches_the_material_and_never_the_prose() -> None:
-    """THE UNIT'S CLAIM: what was heard is retrieved AROUND; it is not spoken.
+def test_a_crossed_line_reaches_the_material_the_set_and_never_a_memory() -> None:
+    """THE AMENDED LAW: what was heard is retrieved AROUND, held in mind, and SPOKEN
+    ABOUT -- and it never becomes a memory.
 
-    Two sessions, same construction, same tick cap: one hears a line, one hears
-    nothing. The CROSSING tick's retrieved set moves, and the association that
-    moved is the store's memory of the thing the line named — the heard text JOINS
-    the key, it does not become an association (it is not one of the decoded
-    lines). The emission's prose and seed are the loop's own on every tick: the
-    heard words are in neither, the rotation line still conditions the seed, and
-    the ODE moved — the line was heard.
+    The old claim here said the crossing may move the retrieved set but must never
+    reach the emission's prose. THE DRIVEN DMN INVERTS THAT HALF BY DESIGN (design
+    real/dmn-driven-DESIGN.md §1/§9, ledger #1125/#1126): an event that crosses is a
+    SUBJECT, the working set holds it, and the question the loop asks is ABOUT it --
+    that is the whole of "emission for reasons". What the law still forbids, and what
+    this claim now asserts, is the part that was always about memory:
+
+    * the heard line JOINS THE KEY (the store answers around it) and is NOT one of
+      the decoded associations -- an event is not a memory somebody wrote;
+    * the heard line is in NO SLOT's text afterwards: a crossing writes no memory;
+    * a session that heard nothing is UNCHANGED in its material, and its emission is
+      about its own store, never about the fixture's rotation (``cand_1..cand_6``).
+
+    MEASURED (CPU tier, level 2, ten ticks, the same construction both sides): the
+    crossing moves the tick-0 retrieved set and its material; the pupil's first
+    emission is the ADDRESSED question ``who is that?`` (the line is a greeting --
+    "the effector takes CEN->EFFECTOR:CMD" carries no address marker, so THIS line
+    is judged by the marker it has: ``the``/``takes`` carry none and the question is
+    about its subject), and the workload's rotation vocabulary appears in neither
+    session's emissions.
     """
 
     with tempfile.TemporaryDirectory(prefix="aion-chat-heard-") as heard_dir:
@@ -263,24 +292,31 @@ def test_a_crossed_line_reaches_the_material_and_never_the_prose() -> None:
         "the heard line BECAME an association: it must join the key, never be "
         "mistaken for a memory somebody wrote")
 
-    rotation = heard.world.curriculum.lines(heard.level)
-    for tick, row in enumerate(heard.world.day):
-        seed = row["candidate"].seed
-        assert MATERIAL_LINE[:20] not in row["candidate"].text, (
-            f"tick {tick}: the event text reached the emission's PROSE")
-        assert MATERIAL_LINE[:20] not in seed, "the event text reached the emission's seed"
-        assert rotation[tick % len(rotation)][:40] in seed, (
-            f"tick {tick}: the emission was not conditioned on the rotation line")
+    # IT CROSSED INTO THE WORKING SET (design §1): the subject is held, and it is
+    # not the fixture's rotation that produced the question.
+    working = heard.world.seeded_dmn.subjects
+    assert any(source == "crossed" and text == MATERIAL_LINE
+               for _tick, source, text in working.admitted), (
+        f"the crossing is not a subject of thought: {working.admitted}")
 
-    # THE PROSE DID NOT MOVE, on any of the ten ticks (MEASURED). The generator is
-    # conditioned on the material by design, so a key that moved the TOPIC would
-    # move the prose lawfully -- this line did not: the subject dwells for a focus
-    # window and both keys drew the same one. Asserted because "the day rows' prose
-    # never move" is the half of the old law that must survive; if a later change
-    # makes it move, that is a decision, not a silent drift.
-    for tick, (row_heard, row_control) in enumerate(zip(heard_rows, control_rows)):
-        assert (row_heard[2], row_heard[3]) == (row_control[2], row_control[3]), (
-            f"tick {tick}: the crossing moved the emission's prose or seed")
+    # THE HEARD LINE IS IN NO SLOT: a crossing is an event, not a write.
+    for slot_id in heard.world.store.ids():
+        assert MATERIAL_LINE not in heard.world.store.get(slot_id).text, (
+            f"the heard line became slot {slot_id}: an event wrote a memory")
+
+    # AND THE ROTATION IS GONE FROM THE PROSE: what the loop says is about its
+    # subjects, not about ``cand_1..cand_6`` (the workload's bank -- the thing this
+    # unit exists to stop doing).
+    for tick, row in enumerate(heard.world.day):
+        candidate = row["candidate"]
+        if candidate is None:
+            continue
+        assert not any(topic in candidate.text for topic in
+                       ("cand_1", "cand_2", "cand_3", "cand_4", "cand_5", "cand_6")), (
+            f"tick {tick}: the emission came from the fixture rotation, not a subject: "
+            f"{candidate.text!r}")
+        assert candidate.seed.startswith("(driven-dmn"), (
+            f"tick {tick}: the emission was not the driven DMN's: {candidate.seed!r}")
 
     # AND IT WAS HEARD: the relay crossed it once, and the ODE's state moved.
     relay = heard.world.thalamus
@@ -296,11 +332,12 @@ def test_a_crossed_line_reaches_the_material_and_never_the_prose() -> None:
 
 
 def test_the_same_crossing_makes_the_same_material() -> None:
-    """DETERMINISM: same events, same ticks -> the same key and the same material.
+    """DETERMINISM: same events, same ticks -> the same key, material and emission.
 
     Nothing on this path reads a clock: the crossed text is the event's own, the
     drain order is the relay's heap (salience, then the vital marker, then arrival
-    seq), and the feed's fold and cosine ranking are pure. Two sessions driven
+    seq), the feed's fold and cosine ranking are pure, and the DMN's cadence is a
+    count of TICKS (design §4: no wall clock anywhere). Two sessions driven
     identically must therefore produce byte-identical day rows -- which is what
     makes a moved number in a report a finding rather than the box's mood.
     """
@@ -313,9 +350,251 @@ def test_the_same_crossing_makes_the_same_material() -> None:
     assert _rows(first) == _rows(second), (
         "two identically driven sessions disagree: something on the event-material "
         "path is not a function of the events and the ticks")
+    assert [tick for tick, _ in _emissions(first)] == [
+        tick for tick, _ in _emissions(second)], (
+        "the driven DMN's cadence is not a function of the ticks")
+    assert first.world.seeded_dmn.stats == second.world.seeded_dmn.stats, (
+        "the emission decision's own counters disagree between identical sessions")
 
 
 # --------------------------------------------------------------------------- #
+# 2. THE DRIVEN DMN (design real/dmn-driven-DESIGN.md §1-§4, §9)
+# --------------------------------------------------------------------------- #
+
+
+def test_quiet_speaks_at_low_cadence_and_never_goes_mute() -> None:
+    """THE CADENCE COUPLING (§4, #1126): quiet is SLOWED, never silent.
+
+    A quiet session -- nothing submitted, so nothing crosses -- still speaks. It
+    speaks at the RULED low cadence (design §8: ~1 emission per 8 ticks at rest) and
+    it never stops: every window of the day holds an emission. MEASURED on this
+    world (level 2, X=8, 48 ticks): one emission per 8 ticks -- the floor the ruling
+    names -- and 6 of them, so the stream flows exactly as slowly as it was ruled to.
+    """
+
+    with tempfile.TemporaryDirectory(prefix="aion-chat-cadence-") as directory:
+        session, _, rc = _drive(directory, [], ticks=48)
+        assert rc == 0
+        spoken = _emissions(session)
+        assert session.world.thalamus.crossed == 0, "something crossed in a quiet session"
+        # THE FLOOR: at rest the emission floor is 8 ticks, and the loop takes it.
+        period = emission_period(session.world.arousal)
+        assert period == 8, (
+            f"a quiet session is not at rest: arousal {session.world.arousal:.4f} "
+            f"gives a floor of {period} tick(s)")
+        assert len(spoken) >= 48 // period, (
+            f"the loop went mute on a quiet stretch: {len(spoken)} emission(s) in 48 "
+            f"ticks at a floor of {period}")
+        gaps = [b[0] - a[0] for a, b in zip(spoken, spoken[1:])]
+        assert gaps and all(gap >= period for gap in gaps), (
+            f"an emission was closer than the floor: gaps {gaps}")
+        assert gaps[0] <= period, (
+            f"the first emission waited {gaps[0]} tick(s), over its own floor")
+        session.close()
+
+
+def test_silence_is_lawful_on_an_empty_stretch() -> None:
+    """ZERO EMISSIONS IS A LEGAL TICK (§2): with nothing to think about, nothing is said.
+
+    A level-0 session has no curriculum in the store, nothing crosses, and no
+    emission has ever been made, so the working set has no subject at all: the
+    decision is silence, the day still has ONE ROW PER TICK (the loop ticks, the ODE
+    steps), and no candidate envelope is published. That is the difference between
+    quiet (a subject, a low cadence) and empty (nothing to say).
+    """
+
+    with tempfile.TemporaryDirectory(prefix="aion-chat-empty-") as directory:
+        session = chat_surface.open_cpu(level=0, state_dir=Path(directory))
+        world = session.world
+        published: list[int] = []
+        world.bus.subscribe("dmn_out", lambda envelope: published.append(1))
+        for _ in range(12):
+            asyncio.run(session.step())
+        assert len(world.day) == 12, "the loop stopped ticking"
+        assert _emissions(session) == [], (
+            f"the loop spoke on an empty stretch: {_emissions(session)}")
+        assert published == [], "a silent tick published a candidate"
+        assert world.seeded_dmn.stats["silent_empty"] == 12, (
+            f"silence was not for the designed reason: {world.seeded_dmn.stats}")
+        session.close()
+
+
+def test_a_crossing_enters_the_working_set_and_the_emission_is_about_it() -> None:
+    """§1 + §2: the crossed subject is HELD, and the question the loop asks is ITS.
+
+    One scripted crossing, and the two halves of the claim: the subject is in the
+    working set (source ``crossed``, the event's own words), and the emission that
+    follows is rendered from that subject's token through the shipped template bank
+    -- "does <the subject's word> reach <dest>" -- not from a rotation.
+
+    MEASURED (level 2, the line names the effector's CEN->EFFECTOR:CMD row): the
+    subject is held on tick 0 and the emission at tick 0 is
+    ``the carries self_weights; does the reach ...``-shaped ONLY when the line has
+    no address marker; for a line with one the emission is the ADDRESSED question
+    (see the §9 claim below). What is asserted here is the SUBJECT's word, which
+    both shapes carry.
+    """
+
+    line = "the effector takes CEN->EFFECTOR:CMD"
+    with tempfile.TemporaryDirectory(prefix="aion-chat-subject-") as directory:
+        session, _, rc = _drive(directory, [line], ticks=12)
+        assert rc == 0
+        working = session.world.seeded_dmn.subjects
+        assert any(source == "crossed" and text == line
+                   for _tick, source, text in working.admitted), (
+            f"the crossing never entered the working set: {working.admitted}")
+        # AND IT WAS RENDERED AND SCORED (one Judge call, at admission): asked to
+        # consider the same line, a DMN makes it a question and gains on it. The
+        # consumed entry itself is gone from the window -- being ASKED is what
+        # spends a subject -- so the reading is taken from the seam's own door.
+        from aion.dmn.generator import DrivenDmn
+
+        scratch = DrivenDmn(judge=session.world.judge, level=2)
+        subject = scratch.remember(line, source="crossed")
+        assert subject is not None
+        assert subject.question, "the subject was never rendered as a question"
+        assert subject.novelty > 0.0 and subject.uncertainty >= 0.0, (
+            "the subject was not scored by the Judge (the whole of §2's gain)")
+        assert subject_token(line) in subject.question, (
+            f"the question is not about the subject: {subject.question!r}")
+        token = subject_token(line)
+        spoken = [text for tick, text in _emissions(session) if tick <= 8]
+        assert spoken, "the loop said nothing about a subject it is holding"
+        assert any(token in text for text in spoken), (
+            f"no emission is about {token!r}: {spoken}")
+        session.close()
+
+
+def test_an_address_is_judged_and_answered_while_a_plain_line_is_not() -> None:
+    """§3: RESPONSE-WORTHINESS is a JUDGMENT, and it is scored -- not a flag.
+
+    Two scripted crossings, the same session shape: one is addressed to the loop
+    ("hello, who are you"), one is not ("the effector takes CEN->EFFECTOR:CMD").
+    The CEN's judgment (``WorkingMemory.addressedness``) answers differently, and the
+    loop's own behaviour follows: the addressed line puts a SPEAKER in the working
+    set and the emission is the ADDRESSED question; the plain line puts a crossed
+    SUBJECT there and its emission is about that subject.
+
+    The judgment is not a gate: ``addressed`` is a SCORE with a threshold, and the
+    numbers are printed beside it, so "not a speaker" is a measured answer.
+    """
+
+    with tempfile.TemporaryDirectory(prefix="aion-chat-addressed-") as directory:
+        session, _, rc = _drive(directory, ["hello, who are you?"], ticks=6)
+        assert rc == 0
+        verdict = session.world.day[0]["addressed"]
+        assert verdict is not None and verdict["addressed"] is True, (
+            f"a greeting was not judged an address: {verdict}")
+        assert verdict["theory"] == ADDRESSED_THEORY
+        sources = {entry.source for entry in session.world.seeded_dmn.subjects.entries}
+        assert "speaker" in sources, f"no speaker became a subject: {sources}"
+        assert _emissions(session)[0][1] in ADDRESSED_TEMPLATES, (
+            f"the response was not an address: {_emissions(session)}")
+        session.close()
+
+    with tempfile.TemporaryDirectory(prefix="aion-chat-unaddressed-") as directory:
+        line = "the effector takes CEN->EFFECTOR:CMD"
+        session, _, rc = _drive(directory, [line], ticks=6)
+        assert rc == 0
+        verdict = session.world.day[0]["addressed"]
+        assert verdict is not None and verdict["addressed"] is False, (
+            f"a memory line was judged an address: {verdict}")
+        sources = {entry.source for entry in session.world.seeded_dmn.subjects.entries}
+        assert "speaker" not in sources, f"a speaker came from a plain line: {sources}"
+        assert _emissions(session)[0][1] not in ADDRESSED_TEMPLATES, (
+            f"a plain line was answered as one: {_emissions(session)}")
+        session.close()
+
+
+def test_the_conversation_is_driven_by_its_replies() -> None:
+    """§9, THE ACCEPTANCE EXAMPLE: hello -> who is that -> what do you want -> a reply.
+
+    The human's own trace, at CPU grain: a scripted "hello?" crossing makes the
+    working set gain a SPEAKER, the first emission is ADDRESSED (a who-question about
+    the source), the follow-up continues on the driven path (the same speaker, the
+    next question in the bank), and a REPLY crosses later, re-enters, and restarts
+    the curiosity. Nothing here is a script: each step is the same judgment and the
+    same scoring reading a different tick.
+    """
+
+    async def session():
+        with tempfile.TemporaryDirectory(prefix="aion-chat-s9-") as directory:
+            chat = chat_surface.open_cpu(level=2, state_dir=Path(directory))
+            world = chat.world
+            chat.hear("hello, who are you?")
+            spoken: list[tuple[int, str]] = []
+            for tick in range(34):
+                if tick == 24:
+                    # THE REPLY: the human answers, and it crosses like any event.
+                    chat.hear("i am jaye, and you?")
+                await chat.step()
+                row = world.day[-1]
+                if row["candidate"] is not None:
+                    spoken.append((tick, row["candidate"].text))
+            chat.close()
+            return spoken, world
+
+    spoken, world = asyncio.run(session())
+    assert spoken, "the conversation produced no speech at all"
+    first_tick, first_text = spoken[0]
+    assert first_text in ADDRESSED_TEMPLATES, (
+        f"the first answer to a greeting was not an address: {spoken[:3]}")
+    assert first_text == ADDRESSED_TEMPLATES[0], f"who-questions first: {first_text}"
+    # THE FOLLOW-UP IS ON THE DRIVEN PATH: the same speaker, the bank's next
+    # question, at the cadence floor -- not a repeat and not a rotation.
+    later = [text for tick, text in spoken if tick > first_tick]
+    assert ADDRESSED_TEMPLATES[1] in later, (
+        f"the follow-up question never came: {spoken}")
+    # AND THE REPLY RESTARTED IT: after tick 24 the loop asks the who-question
+    # again -- a new address is a new interlocutor's uncertainty, not a script.
+    after_reply = [text for tick, text in spoken if tick >= 24]
+    assert after_reply and after_reply[0] in ADDRESSED_TEMPLATES, (
+        f"the reply was not answered: {spoken}")
+
+
+def test_the_fixture_workload_still_drives_the_byte_identical_day() -> None:
+    """THE FIXTURE PATH (design §6): the renamed workload is UNCHANGED in its shape.
+
+    ``FixtureDmnWorkload`` -- ``SeededDmn`` renamed, ledger #1125 -- is the CPU
+    tier's measurement infrastructure: one emission per tick, the topic dwelling for
+    a focus window, the rotation line conditioning the seed. This claim drives two
+    sessions with it (same construction, same ticks) and asserts they agree byte for
+    byte, and that it emits on EVERY tick -- which is the shape every gate that
+    measures the machinery around the DMN depends on, and which the driven DMN
+    deliberately does not have.
+    """
+
+    def drive(directory: str) -> list[tuple[object, ...]]:
+        from aion.dmn.generator import FixtureDmn, DmnConfig
+        from aion.sim.world import SimConfig, World
+        from aion.training.curriculum import Curriculum, FixtureDmnWorkload
+
+        curriculum = Curriculum()
+        with World(SimConfig(ticks=TICKS, level=2), state_dir=Path(directory),
+                   curriculum=curriculum,
+                   seeded_dmn=FixtureDmnWorkload(FixtureDmn(DmnConfig(seed=0)),
+                                                 curriculum, level=2)) as world:
+            world.curriculum.ingest(world.store, level=2, epoch=0)
+            asyncio.run(world.wake(TICKS))
+            return [(row["tick"], row["candidate"].text, row["candidate"].seed)
+                    for row in world.day]
+
+    with tempfile.TemporaryDirectory(prefix="aion-chat-fixture-a-") as first_dir:
+        first = drive(first_dir)
+    with tempfile.TemporaryDirectory(prefix="aion-chat-fixture-b-") as second_dir:
+        second = drive(second_dir)
+    assert first == second, "the fixture workload is not deterministic"
+    assert len(first) == TICKS, (
+        f"the workload emitted on {len(first)} of {TICKS} ticks: it is the 1/tick "
+        f"measurement infrastructure")
+    assert all(row[1] for row in first), "a workload tick emitted nothing"
+    assert all("L2:" in row[2] for row in first), (
+        "the workload's seed no longer carries its curriculum line")
+
+
+# --------------------------------------------------------------------------- #
+# 2. salience order
+# --------------------------------------------------------------------------- ## --------------------------------------------------------------------------- #
 # 2. salience order
 # --------------------------------------------------------------------------- #
 

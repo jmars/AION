@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 
 import pytest
 
@@ -106,12 +107,35 @@ def test_a_session_leaves_no_residue_and_bounded_recursion(world):
 
 
 def test_the_tick_records_carry_the_telemetry_the_metrics_read(world):
-    report = asyncio.run(world.wake(20))
+    """Every record the metrics read is populated -- INCLUDING what was not said.
+
+    An emission is a DECISION now (design §2), so a record can carry an EMPTY
+    emission: the tick still has its gate, its cadence, its load and its cost, and
+    the silence is reported as silence (``emission == ""`` exactly when
+    ``emission_chars == 0``) rather than as a missing row. What the metrics read is
+    present on every tick either way.
+    """
+
+    from aion.training.curriculum import Curriculum
+
+    curriculum = Curriculum()
+    with tempfile.TemporaryDirectory(prefix="aion-e2e-records-") as directory:
+        with World(SimConfig(ticks=20, level=2), state_dir=directory,
+                   curriculum=curriculum) as fed:
+            fed.curriculum.ingest(fed.store, level=2, epoch=0)
+            report = asyncio.run(fed.wake(20))
+    spoken = 0
     for record in report.records:
         assert 0.0 <= record.g <= 1.0
         assert record.tau_ms > 0.0
         assert len(record.load) == 4
-        assert record.emission
+        assert isinstance(record.emission, str)
+        assert bool(record.emission) == (record.emission_chars > 0), (
+            f"tick {record.tick}: emission {record.emission!r} and "
+            f"{record.emission_chars} char(s) disagree")
+        spoken += 1 if record.emission else 0
+    assert spoken > 0, "a driven session said nothing at all in twenty ticks"
+
 
 
 # --------------------------------------------------------------------------- #

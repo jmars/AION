@@ -44,7 +44,7 @@ from aion.sleep.cycle import SensoryMask, SessionBootstrap, read_baseline  # noq
 from aion.shenhost.bridge import GuardBridge  # noqa: E402
 from aion.telemetry.log import TelemetryLog  # noqa: E402
 from aion.training import train_judge, train_ode  # noqa: E402
-from aion.training.curriculum import Curriculum, Promotion, SeededDmn, SessionMetrics  # noqa: E402
+from aion.training.curriculum import Curriculum, Promotion, FixtureDmnWorkload, SessionMetrics  # noqa: E402
 from aion.training.train_loop import Progress, anti_gaming  # noqa: E402
 
 #: The session length. Long enough that the goal vocabulary saturates (muscle
@@ -151,6 +151,23 @@ def synthetic(
     ]
 
 
+def _workload(curriculum, level: int):
+    """The CPU tier's WORKLOAD, asked for EXPLICITLY (#1125).
+
+    EVERY session in this run measures the MACHINERY AROUND the DMN -- M1/M3's
+    content effect, M6's question recurrence, M7's free-energy trend, the day shape
+    itself -- so the generator has to be the fixed cycle whose distribution is a
+    constant of the code. That is ``FixtureDmnWorkload`` (renamed from ``SeededDmn``
+    under ledger #1125): measurement infrastructure, never a default, and named here
+    so a moved number in this report is a finding about the wiring and not about a
+    DMN that decided to be curious that day.
+    """
+
+    from aion.dmn.generator import DmnConfig, FixtureDmn
+
+    return FixtureDmnWorkload(FixtureDmn(DmnConfig(seed=0)), curriculum, level=level)
+
+
 def main() -> int:
     started = time.time()
     tmp = Path(tempfile.mkdtemp(prefix="aion-e2e-"))
@@ -173,6 +190,7 @@ def main() -> int:
         world = World(
             SimConfig(ticks=DAY_TICKS, level=2), telemetry=telemetry,
             state_dir=state_dir, judge=judge, curriculum=curriculum,
+            seeded_dmn=_workload(curriculum, 2),
         )
         try:
             world.curriculum.ingest(world.store, level=2, epoch=0)
@@ -362,7 +380,8 @@ def main() -> int:
             # generator never asks the same question twice. Printed, not asserted.
             unbiased_dir = Path(tempfile.mkdtemp(prefix="aion-unbiased-", dir=tmp))
             with World(SimConfig(ticks=160, level=2), state_dir=unbiased_dir,
-                       judge=judge, curriculum=curriculum) as plain:
+                       judge=judge, curriculum=curriculum,
+                       seeded_dmn=_workload(curriculum, 2)) as plain:
                 plain.seeded_dmn.unbiased = True
                 plain_report = asyncio.run(plain.wake(160))
             measured(f"M6 with the UNBIASED fixture sampler (uniform over ~400 goals): "
@@ -388,7 +407,8 @@ def main() -> int:
                      dwell: int = 8, external: bool = False) -> dict[str, Any]:
         directory = Path(tempfile.mkdtemp(prefix="aion-mc-", dir=tmp))
         with World(SimConfig(ticks=ticks, level=level), state_dir=directory,
-                   judge=judge, curriculum=curriculum) as world2:
+                   judge=judge, curriculum=curriculum,
+                   seeded_dmn=_workload(curriculum, level)) as world2:
             world2.seeded_dmn.topics = tuple(topics)
             world2.seeded_dmn.dwell = dwell
             if external:
@@ -404,8 +424,8 @@ def main() -> int:
                 "task_tv": total_variation(rate_series(report.records)),
             }
 
-    self_topics = SeededDmn.topics_from(self_docs)
-    external_topics = SeededDmn.topics_from(external_docs)
+    self_topics = FixtureDmnWorkload.topics_from(self_docs)
+    external_topics = FixtureDmnWorkload.topics_from(external_docs)
     measured(f"self subjects {self_topics}")
     measured(f"external subjects {external_topics}")
 
@@ -439,7 +459,7 @@ def main() -> int:
     ece_before = train_judge.measure_ece(judge, corpus, parts)["mean"]
     exposure_world = World(
         SimConfig(ticks=80, level=4), state_dir=Path(tempfile.mkdtemp(prefix="aion-l4-", dir=tmp)),
-        judge=judge, curriculum=curriculum,
+        judge=judge, curriculum=curriculum, seeded_dmn=_workload(curriculum, 4),
     )
     try:
         l4 = asyncio.run(exposure_world.wake(80))
@@ -478,7 +498,8 @@ def main() -> int:
     for level in range(5):
         directory = Path(tempfile.mkdtemp(prefix=f"aion-l{level}-", dir=tmp))
         with World(SimConfig(ticks=60, level=level), state_dir=directory,
-                   judge=judge, curriculum=curriculum) as world3:
+                   judge=judge, curriculum=curriculum,
+                   seeded_dmn=_workload(curriculum, level)) as world3:
             world3.curriculum.ingest(world3.store, level=level, epoch=0)
             report = asyncio.run(world3.wake(60))
         metrics = SessionMetrics(
@@ -509,7 +530,8 @@ def main() -> int:
     head("[8/9] training: the ODE's adjoint pass, REINFORCE, and the anti-gaming check")
     directory = Path(tempfile.mkdtemp(prefix="aion-train-", dir=tmp))
     with World(SimConfig(ticks=160, level=2), state_dir=directory,
-               judge=judge, curriculum=curriculum) as world4:
+               judge=judge, curriculum=curriculum,
+               seeded_dmn=_workload(curriculum, 2)) as world4:
         train_day = asyncio.run(world4.wake(160))
         sequences = train_ode.sequences_from_ticks(
             [[r.novelty, r.relevance, r.safety] for r in train_day.records],

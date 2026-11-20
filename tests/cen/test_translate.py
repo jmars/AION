@@ -5,8 +5,9 @@ from __future__ import annotations
 import pytest
 
 from aion.cen.translate import (
-    DESTINATIONS, TAGS, CenUnavailable, FakeCen, SenseNovaCen, canonicalise,
-    make_backend, parse_term, payload_text, subject_of, terms_from_text,
+    ADDRESS_THRESHOLD, ADDRESSED_THEORY, DESTINATIONS, TAGS, CenUnavailable,
+    FakeCen, SenseNovaCen, addressedness, canonicalise, make_backend, parse_term,
+    payload_text, subject_of, terms_from_text,
 )
 
 
@@ -146,3 +147,94 @@ def test_make_backend() -> None:
     assert isinstance(make_backend("sensenova", endpoint="http://x"), SenseNovaCen)
     with pytest.raises(Exception):
         make_backend("nonesuch")
+
+
+# --------------------------------------------------------------------------- #
+# WAS I ADDRESSED? -- the response-worthiness judgment (design §3, §9)
+# --------------------------------------------------------------------------- #
+
+
+def test_an_address_is_a_belief_with_a_speaker_and_a_not_address_is_a_score() -> None:
+    """The judgment, at unit grain: a SCORE, a THEORY, and an honest NO.
+
+    ADDRESSEDNESS IS A BELIEF, NOT A BOOLEAN (design §9 step 2): a greeting or a
+    second-person form implies an agent out there wanting something, and the
+    judgment says so in words (``someone is talking to me``) rather than returning
+    True. What is not addressed is a measured NO with its own numbers -- an alarm
+    line, a memory line, a rotation line -- which is what keeps a response an ACT
+    CHOSEN FOR REASONS rather than a reflex.
+    """
+
+    greeted = addressedness("hello, who are you?", novelty=0.5, relevance=0.5)
+    assert greeted.addressed is True
+    assert greeted.theory == ADDRESSED_THEORY == "someone is talking to me"
+    assert greeted.score >= ADDRESS_THRESHOLD
+    assert 0.0 <= greeted.novelty <= 1.0 and 0.0 <= greeted.uncertainty <= 1.0
+
+    # NOT ADDRESSED, and the score says why: no marker, so no speaker.
+    for plain in ("the effector takes CEN->EFFECTOR:CMD",
+                  "telemetry alarm cadence_alarm: the tau ms reached 300",
+                  "does cand_3 reach effector"):
+        verdict = addressedness(plain, novelty=0.5, relevance=0.5)
+        assert verdict.addressed is False, f"{plain!r} was judged an address"
+        assert verdict.theory == ""
+        assert "marker=0.00" in verdict.why
+
+    # THE MARKER IS NOT ENOUGH ON ITS OWN: an addressed-shaped line the Judge finds
+    # utterly familiar still has to clear the bar, so the threshold is a real one.
+    weak = addressedness("you you you", novelty=0.0, relevance=0.0)
+    assert weak.addressed is True, "a bare second-person form is still an address"
+    unknown = addressedness("you you you", novelty=0.0, relevance=0.0, threshold=0.9)
+    assert unknown.addressed is False, "the threshold is not consulted"
+
+    # AN UNKNOWN SPEAKER IS MAXIMALLY UNCERTAIN: nothing in the store answers who
+    # this is, which is what makes "who is that?" the highest-scoring question.
+    assert greeted.uncertainty == 1.0
+
+
+def test_the_working_memory_asks_the_judgment_with_its_own_store(tmp_path) -> None:
+    """The CEN-side door: the judgment carries memory's evidence, not a constant.
+
+    ``WorkingMemory.addressedness`` scores with the Judge's novelty/relevance AND
+    with what this store can say about the utterance. A store that can answer the
+    line lowers the uncertainty; an empty one leaves it at 1.0. Both are readings of
+    the SAME judgment, and neither writes anything (access-as-write is the
+    reduction's, not the judgment's).
+    """
+
+    from aion.cen.epoch import EpochBook, EpochClock
+    from aion.cen.wm import WorkingMemory
+    from aion.judge.head import Judge
+    from aion.memory.store import MemoryStore
+    from aion.prolog.server import PrologServer
+
+    server = PrologServer()
+    store = MemoryStore()
+    # The world's own wiring: the store's keys are the hippocampal code (KEY_DIM), so
+    # the retrieval key is the same fold -- a WorkingMemory built with the default
+    # embedder would compare 384 dims against 128 and say so.
+    from aion.memory.search import hashing_embed
+    from aion.memory.store import KEY_DIM
+    from aion.training.curriculum import code_key
+
+    memory = WorkingMemory(server, EpochBook(EpochClock(tmp_path)), store=store, k=4,
+                           key_fn=lambda text: code_key(hashing_embed(text), KEY_DIM))
+    memory.start()
+    try:
+        empty = memory.addressedness("hello, who are you?", judge=Judge(seed=0))
+        assert empty.addressed is True
+        assert empty.uncertainty == 1.0, "an empty store knows nothing about a speaker"
+
+        from aion.memory.store import VALUE_DIM, Slot
+
+        text = "hello, who are you?"
+        store.add(Slot(id="s1", key=code_key(hashing_embed(text), KEY_DIM),
+                       value=code_key(hashing_embed(text), VALUE_DIM), text=text))
+        known = memory.addressedness("hello, who are you?", judge=Judge(seed=0))
+        assert known.uncertainty < empty.uncertainty, (
+            "a store that can answer the line left the uncertainty unchanged: the "
+            "judgment is not reading memory")
+        assert store.get("s1").last_access == 0, (
+            "the judgment TOUCHED the slot: access-as-write belongs to the reduction")
+    finally:
+        memory.close()

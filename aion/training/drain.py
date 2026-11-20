@@ -449,6 +449,18 @@ def run(config: DrainConfig | None = None, *, out_dir: str | os.PathLike | None 
     cycles: list[CycleSummary] = []
 
     with TelemetryLog(telemetry_path) as telemetry:
+        # THE FIXTURE WORKLOAD, ASKED FOR EXPLICITLY (#1125). This series measures the
+        # DRAIN -- the store, the tables, the envelopes per tick, the F ledger -- and
+        # its bands are PRE-REGISTERED on the deterministic workload (design
+        # ``real/dmn-driven-DESIGN.md`` §7: a driven-DMN drain series is run 5's fresh
+        # protocol, not a silent re-derivation here). MEASURED on the driven DMN, the
+        # same series moves the F halves +0.0110 -> +0.1298 against a +0.1 tolerance:
+        # the driven DMN asks about the store's own subjects, and a question about an
+        # arbitrary subject fails the core's proofs more often than the workload's
+        # core-vocabulary questions do -- a real reading, of a different thing.
+        from ..dmn.generator import DmnConfig, FixtureDmn
+        from .curriculum import FixtureDmnWorkload
+
         world = World(
             SimConfig(
                 ticks=cfg.ticks, level=cfg.level, seed=cfg.seed,
@@ -456,6 +468,8 @@ def run(config: DrainConfig | None = None, *, out_dir: str | os.PathLike | None 
                 head_fit_interval=cfg.head_fit_interval,
             ),
             telemetry=telemetry, state_dir=state_dir, curriculum=curriculum,
+            seeded_dmn=FixtureDmnWorkload(FixtureDmn(DmnConfig(seed=0)), curriculum,
+                                          level=cfg.level),
         )
         try:
             world.curriculum.ingest(world.store, level=cfg.level, epoch=0)

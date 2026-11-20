@@ -28,7 +28,7 @@ from aion.training.curriculum import (
     LEVELS,
     Curriculum,
     Promotion,
-    SeededDmn,
+    FixtureDmnWorkload,
     SessionMetrics,
 )
 from aion.training.free_energy import (
@@ -130,8 +130,8 @@ def test_self_and_external_corpora_are_complexity_matched():
 
 def test_topics_are_derived_from_the_content():
     curriculum = Curriculum()
-    self_topics = SeededDmn.topics_from(curriculum.content(3))
-    external_topics = SeededDmn.topics_from(curriculum.external(3))
+    self_topics = FixtureDmnWorkload.topics_from(curriculum.content(3))
+    external_topics = FixtureDmnWorkload.topics_from(curriculum.external(3))
     assert self_topics and external_topics
     assert self_topics != external_topics
 

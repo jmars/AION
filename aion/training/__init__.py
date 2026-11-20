@@ -24,7 +24,7 @@ from .curriculum import (
     Level,
     Promotion,
     PromotionDecision,
-    SeededDmn,
+    FixtureDmnWorkload,
     SessionMetrics,
 )
 from .free_energy import (
@@ -65,7 +65,7 @@ __all__ = [
     "Promotion",
     "PromotionDecision",
     "Reinforce",
-    "SeededDmn",
+    "FixtureDmnWorkload",
     "SessionMetrics",
     "Terms",
     "anti_gaming",

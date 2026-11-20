@@ -11,7 +11,7 @@ bus gives sensory input one destination -- the ODE -- so a curriculum document
 cannot be handed to the generator over a wire that does not exist. It enters on
 the two edges that do: as VAE slots (retrieved into working memory as assumptions)
 and as a seed prefix on the generator's emission (the CPU tier's stand-in for
-prompt-seeding a real generator). :class:`SeededDmn` is that second seam and says
+prompt-seeding a real generator). :class:`FixtureDmnWorkload` is that second seam and says
 so.
 
 Fixtures are committed text under ``fixtures/selfmodel/``; L1 and L2 are rendered
@@ -43,7 +43,7 @@ __all__ = [
     "Level",
     "Promotion",
     "PromotionDecision",
-    "SeededDmn",
+    "FixtureDmnWorkload",
     "SessionMetrics",
 ]
 
@@ -321,8 +321,18 @@ def code_key(vector: Any, dim: int) -> np.ndarray:
 
 
 @dataclass
-class SeededDmn:
-    """The generator seam: emissions conditioned on a PERSISTING context.
+class FixtureDmnWorkload:
+    """THE CPU TIER'S WORKLOAD -- measurement infrastructure, NEVER a default DMN.
+
+    RENAMED from ``SeededDmn`` under ledger #1125, and the rename is the point: what
+    this is (a fixed cycle -- fixed topic bank, fixed templates, a fixed destination
+    cycle, one emission per tick forever) is a TEST FIXTURE, and the unit it was
+    named after is not a schedule. The real DMN is ``dmn/generator.DrivenDmn``:
+    emission for reasons, a decision, and silence when nothing scores. What the gates
+    that measure the MACHINERY AROUND the DMN need is a generator whose question
+    distribution is a constant of the code, so their numbers are a property of the
+    wiring and not of the DMN's curiosity -- that is this class, and a gate that
+    wants those numbers asks for it EXPLICITLY (``World(seeded_dmn=...)``).
 
     ``accepts_image``: the reference the ODE admitted rides the emission the
     same way the association material does -- the fixture records it, the
