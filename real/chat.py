@@ -28,10 +28,13 @@ day rows' ``retrieved`` set, ``association`` material, ``candidate`` text and
 here, not a promise. The gate asserts exactly that, by name.
 
 SPEECH IS NOT SPECIAL EITHER. What the loop emits is what it says, and it says it
-on its own schedule: the renderer's narration whenever the CEN's reduction reaches
-the render edge (i.e. on admitted ticks — that is the gate's own executive
-function doing its job, not a reply), and the effector's disposition of the loop's
-own Cmd. There is no addressee and no reply framing. THE INTERNALS ARE NOT SPEECH:
+on its own schedule: the REPLY (the addressed composition, rendered aloud when the
+addressedness belief and the external mode gate it open — the SN switch's routing),
+the renderer's narration of the loop's own settled truth (INNER SPEECH, printed
+only at --verbosity full behind the marker — reception without an addressee is
+not speech), and the effector's disposition of the loop's own Cmd. There is no
+addressee and no reply framing on the narration; the reply IS addressed, and its
+addressee is the speaker the judgment found. THE INTERNALS ARE NOT SPEECH:
 the semvec, ``|h|``, the loads, the gate's readout are TELEMETRY, printed only at
 ``--verbosity full`` and behind a ``#`` marker so an observer can never mistake an
 internal for the agent talking. The compact default prints OUTPUTS ONLY.
@@ -346,7 +349,18 @@ class Chat:
 
         # THE VOICE: the renderer's narration, whenever the loop's reduction
         # reached the render edge. It is one of the loop's emissions, not a reply.
-        for text in world.renderer.drain():
+        # FLUSH FIRST, ONCE PER TICK: ``present()`` buffered this tick's formal
+        # bodies (max_items=8) and this call is the ONLY thing that asks the
+        # renderer seat for prose. MEASURED before this unit: nothing in the live
+        # path called ``flush()`` at all, so the seat sat loaded (13101 MiB of
+        # Ministral on :8081) while the narration pipeline was dead and the voice
+        # lines carried the raw s-expr -- the human's "it never speaks". A tick's
+        # batch gets ONE flush; a dead seat counts its failure and hands back
+        # nothing, so the loop ticks on. The CPU tier's ``flush`` returns nothing
+        # and its formal line prints byte for byte, exactly as before.
+        prose = world.renderer.flush()
+        formal = world.renderer.drain()
+        for text in (prose or formal):
             lines.append(f"         voice  {text}")
 
         # THE ACTING STREAM: the Cmd the loop attempted and the effector's

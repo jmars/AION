@@ -591,6 +591,41 @@ def section_default() -> None:
                      f"{len(world.seeded_dmn.subjects)} subject(s) held")
             print("\n".join(world.seeded_dmn.as_lines()))
 
+            # THE DEFAULT'S SHAPE MOVED BY DESIGN (the SN switch, #1140): the loop's
+            # own words are INNER SPEECH now -- telemetry, not speech -- and only a
+            # REPLY reaches a human. The numbers below are the section's whole point,
+            # so they are PRINTED and then asserted: a quiet healthy run settles
+            # external at a = 0.000 with the collapse guard silent, nothing is spoken
+            # aloud (nobody spoke first), and the narration really exists on the
+            # telemetry sink (so "no voice" is a routing fact, not silence).
+            switch = world.sn.summary()
+            modes = {record.mode for record in report.records}
+            require(modes == {"external"},
+                    f"the healthy default stays in the EXTERNAL mode on every tick "
+                    f"({sorted(modes)})")
+            require(max(r.attention for r in report.records) == 0.0,
+                    "attention is 0.000 on the healthy diet: the drive is the EXCESS "
+                    "over the healthy own-tail share (sn.py D1), so rest is rest")
+            require(switch["c_max"] == 0.0 and switch["trips"] == 0,
+                    "the collapse guard is ARMED and never tripped on the healthy "
+                    "default (the floor holds the threshold, it does not gate)")
+            require(world.renderer.rendered == 0,
+                    "nothing is spoken ALOUD on a quiet run: the loop's own words are "
+                    "inner speech, and inner speech is telemetry (#1139)")
+            require(world.renderer.inner_said > 0,
+                    "the loop DID narrate itself (on the telemetry sink), so the "
+                    "silent aloud stream is a ROUTING fact and not silence")
+            measured(
+                f"the SN switch on the healthy default: mode {'/'.join(sorted(modes))} "
+                f"at the close, a {switch['a']:.4f} (max "
+                f"{max(r.attention for r in report.records):.4f}), S {switch['S']:.4f}, "
+                f"c {switch['c']:.4f} (floor {switch['floor']:.2f} vs Theta "
+                f"{switch['theta']:.2f}), own-tail "
+                f"{report.records[-1].own_tail:.3f}; aloud {world.renderer.rendered} "
+                f"line(s), inner speech {world.renderer.inner_said} line(s), "
+                f"{switch['internal_ticks']} internal tick(s) -- what the default prints "
+                f"changed because the loop's own words are telemetry now (#1139)")
+
 
 def main() -> int:
     section_default()

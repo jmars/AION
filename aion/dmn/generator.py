@@ -637,6 +637,24 @@ class SubjectWorkingSet:
             f"sources {sorted({entry.source for entry in self.entries})}"
         ]
 
+    def own_tail_fraction(self) -> float:
+        """How much of the loop's DIET is its own emissions — the SN switch's a_hold.
+
+        The measured quantity the design names (``real/dpdr-sn-DESIGN.md`` §0:
+        "the working set's own-tail fraction — how much of the loop's diet is its
+        own emissions"). The tail is SINGULAR by design (``DrivenDmn.emit``: the
+        set is for subjects, not for the loop's own echoes), so this is 1/capacity
+        at best and 1/2 when nothing else is held — measured 0.143 on a rich diet
+        and 0.500 on a diet of nothing but the loop and the person it met. An
+        empty set is 0.0: nothing held is no diet at all, and reading it as
+        "maximally self-referential" would make a silent loop look captured.
+        """
+
+        if not self.entries:
+            return 0.0
+        own = sum(1 for entry in self.entries if entry.source == "emission")
+        return own / len(self.entries)
+
 
 @dataclass
 class DrivenDmn:
@@ -680,6 +698,11 @@ class DrivenDmn:
     #: renders: a template bank has no vision, exactly as the workload says).
     images: list[str] = field(default_factory=list)
     _last_emit: int = field(default=-1_000_000, init=False)
+    #: Whether the emission that just happened was a RESPONSE about a SPEAKER (it
+    #: came out of the ADDRESSED bank): the renderer's REPLY exception reads this,
+    #: because an emission about a memory is not a reply and must not be spoken as
+    #: one. False on a silent tick -- silence is not a speech act.
+    last_addressed: bool = field(default=False, init=False)
 
     def __post_init__(self) -> None:
         if self.subjects is None:
@@ -792,6 +815,7 @@ class DrivenDmn:
             # 0), and the cadence is a count of ticks: a resumed count is a resumed
             # cadence, not a floor measured from the last session's tick.
             self._last_emit = -1_000_000
+        self.last_addressed = False
         self.observe(tick, crossed=crossed, material=material, epoch=epoch,
                      arousal=arousal, addressed=addressed)
         if not self.subjects.entries:
@@ -811,6 +835,9 @@ class DrivenDmn:
         # own state: the cached ``question`` scored the subject's GAIN, the bank's
         # cursor says which of its questions this is.
         text = self.render(best, tick)
+        # THE SPEECH ACT'S OBJECT, recorded where it is decided: a reply is about the
+        # SPEAKER (the ADDRESSED bank) or it is not a reply at all.
+        self.last_addressed = bool(best.addressed)
         if image is not None:
             self.images.append(str(getattr(image, "id", image)))
         seed = f"(driven-dmn {self.seed} {tick}: {best.source})"
@@ -869,7 +896,8 @@ class DrivenDmn:
             f"  driven DMN: {s['emitted']} emission(s), {s['addressed']} addressed; "
             f"silent {s['silent_floor']} (cadence floor) + {s['silent_threshold']} "
             f"(nothing scored) + {s['silent_empty']} (empty pool); threshold "
-            f"{self.threshold:.2f}, X={self.subjects.capacity}"
+            f"{self.threshold:.2f}, X={self.subjects.capacity}; own-tail "
+            f"{self.subjects.own_tail_fraction():.3f} (the SN switch's a_hold)"
         ]
 
 

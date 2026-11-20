@@ -23,6 +23,13 @@ from .gate import (
     route_for,
     semantic_value,
 )
+from .sn import (
+    MODE_EXTERNAL,
+    MODE_INTERNAL,
+    SnParams,
+    SnReading,
+    SnSwitch,
+)
 from .ode import (
     DEFAULT_STIMULUS_DIM,
     HIDDEN_DIM,
@@ -43,5 +50,6 @@ __all__ = [
     "ROUTE_THRESHOLD", "TAU_MAX_MS", "TAU_MIN_MS", "TickInputs", "TickReadout",
     "Trace", "admission", "adversarial_ticks", "cadence_ms", "compose",
     "inverted_cells", "load_mean", "phase_plane", "pressure", "route_for",
+    "MODE_EXTERNAL", "MODE_INTERNAL", "SnParams", "SnReading", "SnSwitch",
     "semantic_value", "synthetic_ticks", "training_corpus",
 ]

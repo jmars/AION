@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -31,6 +32,7 @@ from ..bus.envelope import (
     Route,
     SemVecPayload,
     envelope_dump,
+    is_ground,
 )
 from ..guard.tags import build_envelope
 
@@ -434,8 +436,9 @@ import torch  # noqa: E402  (the ODE, the Judge and the head fit all speak torch
 from dataclasses import dataclass as _dataclass  # noqa: E402  (section-local alias)
 
 from ..guard.routing_guard import Decision, RoutingGuard  # noqa: E402
-from ..interface.renderer import Renderer  # noqa: E402
+from ..interface.renderer import Renderer, RendererError  # noqa: E402
 from ..interface.sensory import SensoryEncoder  # noqa: E402
+from ..regulator.sn import MODE_EXTERNAL, MODE_INTERNAL, SnParams, SnSwitch  # noqa: E402
 from ..interface.workspace import ObjType, Workspace  # noqa: E402
 from ..training.free_energy import MAX_ENVELOPES_PER_TICK  # noqa: E402
 
@@ -546,6 +549,16 @@ class TickRecord:
     #: id only: the record is the DMN's own, like the feed's retrieved slot ids --
     #: ``CandidatePayload`` is frozen and a widening of the bus is not this unit's).
     image: str | None = None
+    #: THE SN SWITCH's state this tick (``regulator/sn.py``): the MODE the renderer
+    #: routed by, and the three numbers it is composed from. Defaults keep every
+    #: construction site that predates the switch working unchanged.
+    mode: str = MODE_EXTERNAL
+    attention: float = 0.0
+    setpoint: float = 0.0
+    cannibalization: float = 0.0
+    own_tail: float = 0.0
+    #: The reply spoken aloud this tick, if one was (the renderer's REPLY exception).
+    reply: str = ""
 
 
 @_dataclass(frozen=True)
@@ -584,6 +597,10 @@ class WakeReport:
     #: admission decision let through to the DMN, and how many it held back.
     images_admitted: int = 0
     images_refused: int = 0
+    #: THE SN SWITCH's session summary (``regulator/sn.py``) and how many ticks the
+    #: loop spent with its own words as inner speech.
+    sn: dict[str, Any] = field(default_factory=dict)
+    internal_ticks: int = 0
 
     @property
     def success_rate(self) -> float:
@@ -633,6 +650,15 @@ class WakeReport:
             f"ODE's gate, {self.images_refused} held back (an image the gate does not "
             f"admit never reaches the DMN)",
         ]
+        if self.sn:
+            lines.append(
+                f"  the SN switch: mode {self.sn['mode']} at the close, a "
+                f"{self.sn['a']:.4f}, S {self.sn['S']:.4f}, c {self.sn['c']:.4f} "
+                f"(max {self.sn['c_max']:.4f}, {self.sn['trips']} trip(s)); "
+                f"{self.internal_ticks} internal tick(s), {self.sn['external_ticks']} "
+                f"external, {self.sn['escapes']} escape(s) -- the floor "
+                f"{self.sn['floor']:.2f} vs Theta {self.sn['theta']:.2f}"
+            )
         return lines
 
 
@@ -699,13 +725,96 @@ def recursion_bounded(histogram: dict[int, int], bound: int = RECURSION_BOUND) -
     return True, f"max depth {worst} of a cap {bound} ({sum(histogram.values())} episode(s))"
 
 
+#: What a term may be spelled as: one s-expr atom. A value with whitespace or a
+#: paren in it would split the invariant into several terms, so it is left out.
+_ATOM_SAFE = re.compile(r"^[^\s()\"']+$")
+
+#: The delimiters a PROLOG term's atoms sit between. One tokenizer serves BOTH
+#: spellings the translator produces: the predicate form ``guard_reach(rendered,
+#: dmn)`` and the infix arithmetic form ``N is 4+5``.
+_TERM_DELIMITERS = "(),"
+
+
+def _term_tokens(goal: str) -> list[str]:
+    """The atoms of a PROLOG goal, in order -- and a QUOTED literal is ONE atom.
+
+    Splitting on the delimiters alone would turn ``"a string with spaces"`` into
+    five atoms of invented words, so a double-quoted run is kept whole (the s-expr
+    reader types it back as one quoted atom).
+    """
+
+    tokens: list[str] = []
+    current: list[str] = []
+    quoted = False
+    for char in goal:
+        if char == '"':
+            quoted = not quoted
+            current.append(char)
+        elif quoted:
+            current.append(char)
+        elif char in _TERM_DELIMITERS or char.isspace():
+            if current:
+                tokens.append("".join(current))
+                current = []
+        else:
+            current.append(char)
+    if current:
+        tokens.append("".join(current))
+    return tokens
+
+
+def _is_variable(term: str) -> bool:
+    """A PROLOG variable: ``?x`` (the translator's form), ``X``, or the anonymous ``_``."""
+
+    return term == "_" or term.startswith("?") or (
+        term[:1].isupper() and term.isidentifier())
+
+
+def _is_atom(token: str) -> bool:
+    """One clean s-expr atom: no whitespace, no paren, and GROUND."""
+
+    if token.startswith('"') and token.endswith('"') and len(token) >= 2:
+        return is_ground(token)             # a quoted literal is data, not a split
+    return bool(_ATOM_SAFE.match(token)) and is_ground(token)
+
+
+def _ground_terms(goal: str) -> list[str]:
+    """A PROLOG goal's GROUND atoms, in the goal's own order.
+
+    ``guard_reach(rendered, dmn)`` -> ``guard_reach rendered dmn``; ``N is 4+5``
+    -> ``is 4+5`` (the ``N`` is a variable and a question is not an invariant). An
+    atom that is not one clean ground token is DROPPED rather than escaped: it
+    would split the invariant into several s-expressions and the payload model
+    would refuse the whole message.
+    """
+
+    return [token for token in _term_tokens(goal)
+            if token and not _is_variable(token) and _is_atom(token)]
+
+
 def _invariant_of(reduction: Any) -> str:
     """The macro loop's payload: ONE ground s-expression, and nothing else.
 
-    The reduction's goal reduced to a rule name and the first GROUND atom of its
-    argument list. A variable can never be the atom, because the invariant payload
-    model refuses a non-ground expression and the loop would then have no message
-    to send -- which is the correct failure: a question is not an invariant.
+    Two shapes, and the goal's own spelling decides which one is used:
+
+    * an S-EXPR-SHAPED goal keeps the original resolution -- its head and the
+      first ground atom of its argument list. This is backwards compatibility
+      with every invariant text already in the tree (the e2e probe publishes
+      ``(invariant denied x)`` through the same edge).
+    * a PROLOG goal (``f(a, b)``, which is functor-outside-parens and therefore
+      not an s-expression, or the infix ``N is 4+5``) is read off the REDUCTION'S
+      OWN ANSWER instead: the verdict the engine returned, the goal's ground
+      atoms, and any binding it produced. That is a ground fact about what the
+      loop knows; the question alone is not.
+
+    Why the second shape exists (MEASURED, run 4 and every live session since):
+    parsing the goal as an s-expr failed on EVERY Prolog goal -- ``permitted(
+    self_weights, effector)`` reads as two top-level terms -- so the invariant
+    was the constant ``(invariant unparsed none)``. The loop's settled truth was
+    never anything at all, and even a wired renderer seat had nothing to narrate.
+    A variable can never be the atom: the invariant payload model refuses a
+    non-ground expression, and a loop with no message to send is the correct
+    failure.
     """
 
     from ..bus.envelope import parse_sexpr
@@ -716,19 +825,35 @@ def _invariant_of(reduction: Any) -> str:
     try:
         parsed = parse_sexpr(goal)
     except Exception:
-        return "(invariant unparsed none)"
-    if not isinstance(parsed, list) or not parsed:
-        return "(invariant atom none)"
-    head = parsed[0] if isinstance(parsed[0], str) else "term"
-    atom = "none"
-    for argument in parsed[1:]:
-        if not isinstance(argument, str):
-            continue
-        if argument.startswith("?") or (argument[:1].isupper() and argument.isidentifier()):
-            continue
-        atom = argument
-        break
-    return f"(invariant {head} {atom})"
+        parsed = None
+    if parsed is not None:
+        if not isinstance(parsed, list) or not parsed:
+            return "(invariant atom none)"
+        head = parsed[0] if isinstance(parsed[0], str) else "term"
+        atom = "none"
+        for argument in parsed[1:]:
+            if not isinstance(argument, str):
+                continue
+            if argument.startswith("?") or (argument[:1].isupper() and argument.isidentifier()):
+                continue
+            atom = argument
+            break
+        return f"(invariant {head} {atom})"
+
+    # A PROLOG goal: the answer first (what the loop knows), then what it asked.
+    status = getattr(reduction, "status", "error")
+    verdict = {"ok": "answered", "fail": "no-proof"}.get(status, "no-answer")
+    parts = ["invariant", verdict, *_ground_terms(goal)]
+    if len(parts) == 2:                      # a question with no ground atom at all
+        parts.append("none")
+    for key, value in sorted(dict(getattr(reduction, "bindings", {})).items()):
+        # The translator names a binding site ``?x``; a leading ``?`` is a binding
+        # site to the payload validator, so the marker is dropped -- the BINDING
+        # is the fact. A value that is not one clean ground atom is left out.
+        pair = f"{str(key).lstrip('?')}={value}".strip()
+        if _ATOM_SAFE.match(pair) and is_ground(pair):
+            parts.append(pair)
+    return "(" + " ".join(parts) + ")"
 
 
 class World:
@@ -949,6 +1074,30 @@ class World:
         #: readers). Held here -- not read off the relay -- so a world with no relay
         #: and a world with an idle one agree tick for tick.
         self.arousal = 0.0
+
+        # THE SN SWITCH (``regulator/sn.py``): the a/S/c subsystem BOUND to this
+        # loop's own signals, stepped once per tick. It is loop-internal state -- the
+        # DIRECTION of attention, of which arousal above is the DEPTH -- and it is
+        # never persisted: the self is restored from the store (D5), and a state of
+        # attention is not part of the self.
+        self.sn = SnSwitch(SnParams())
+        #: This tick's reading (printed, recorded, never a gate).
+        self.sn_reading: Any = None
+        #: The free-energy meter's LAST reading. ``c`` (the collapse guard) is a
+        #: function of F, and F is measured at the END of a tick -- so the guard reads
+        #: this and is one tick stale BY CONSTRUCTION (sn.py's deviation D4). The world
+        #: routes in the middle of the tick, and a guard that waited for the end of the
+        #: tick could not route the tick it gates.
+        self._last_free_energy = 0.0
+        #: The addressedness BELIEF as it stands -- asked per crossing, and about the
+        #: SPEAKER rather than about the tick, so it is not erased by a quiet tick (a
+        #: reply that lands one emission-period after the crossing is still an answer
+        #: to the person who spoke). Updated only when a crossing asks it.
+        self._speaker_belief: Any = None
+        #: What was last heard, verbatim: the REPLY exception's ``reason``.
+        self._last_crossing = ""
+        #: The last reply spoken aloud (printed by the surfaces, recorded in the day).
+        self.last_reply: dict[str, str] | None = None
 
     # -- lifecycle ---------------------------------------------------------- #
     def close(self) -> None:
@@ -1186,8 +1335,55 @@ class World:
         if crossed and self.wm is not None:
             addressed = self.wm.addressedness(" ".join(crossed), judge=self.judge)
         self.attention_addressed = addressed
+        if addressed is not None:
+            # THE BELIEF IS ABOUT THE PERSON, NOT ABOUT THE TICK (§9 step 2): it is
+            # asked on every crossing and it STANDS between them, so a reply that
+            # lands one emission-period later is still an answer to the person who
+            # spoke rather than to nobody. What bounds its life is the working set,
+            # not this field: an emission is only ``composed`` about the speaker
+            # while the speaker is still the top-ranked subject.
+            self._speaker_belief = addressed
+        if crossed:
+            # The REPLY exception's ``reason``, verbatim: the speaker's question.
+            self._last_crossing = " ".join(crossed)
         candidate_env = self._candidate(tick, epoch, ts, retrieval, crossed=crossed)
         candidate = candidate_env.payload if candidate_env is not None else None
+
+        # 1b. THE SN SWITCH TAKES ITS TICK (``regulator/sn.py``), HERE, because the
+        #     routing downstream needs its MODE in this same tick: the crossing that
+        #     plunges ``a`` is what opens the reply route, and a switch stepped at the
+        #     tick's end would answer the person one emission-period late by
+        #     construction. The two signals it reads are this loop's own --
+        #
+        #       u_ext  the crossings' salience SUM this tick (what the relay DRAINED;
+        #              the standing thalamus intake is added by the switch itself),
+        #       a_hold the working set's own-tail fraction (how much of the loop's
+        #              DIET is its own emissions) -- ``dmn/generator.py``,
+        #
+        #     and the guard reads the meter's LAST F (deviation D4: one tick stale by
+        #     construction, since F is measured after this point).
+        #
+        #     AROUSAL IS NOT THIS: ``a`` is the DIRECTION of attention and the eased
+        #     reading above is its DEPTH. No line here reads or writes ``self.arousal``.
+        self.sn_reading = self.sn.step(
+            tick,
+            own_tail=self._own_tail_fraction(),
+            u_ext=self._crossings_salience(tick),
+            free_energy=self._last_free_energy,
+        )
+        if self.sn_reading.tripped:
+            # A DIVERGENCE-CLASS EVENT, in the shape this loop already uses for one
+            # (named, counted, dumped by ``_divergence_log``). NEVER a refusal and
+            # NEVER a gate: the armed default holds the threshold above what the
+            # switch sees, so a trip means a boundary was crossed that this design
+            # says cannot be crossed -- which is exactly what a monitor is for.
+            divergences.append(
+                f"cannibalization guard tripped at tick {tick}: c="
+                f"{self.sn_reading.c:.3f} (F={self.sn_reading.free_energy:.3f} over "
+                f"Theta_eff={self.sn_reading.theta_eff:.3f}, the floor "
+                f"{self.sn.params.floor:.3f}); attention a={self.sn_reading.a:.3f}, "
+                f"mode {self.sn_reading.mode}"
+            )
 
         # 2. the Judge scores the candidate -- when the loop said something. A SILENT
         #    tick (design §2: the emission is a DECISION) has no new candidate to
@@ -1301,7 +1497,26 @@ class World:
                 "render", kind=Kind.RENDER_TEXT, payload={"text": invariant}, src=Node.CEN,
                 dst=Node.RENDER, ts=ts, epoch=epoch,
             )
-            self.renderer.present(rendered)
+            # INNER SPEECH IS TELEMETRY, IN BOTH MODES (#1139, ledger #1140). The
+            # CEN's invariant is the loop THINKING, not the loop talking: it goes to
+            # the renderer's telemetry sink, where a full-verbosity reader can see it
+            # behind the marker, and NEVER to the aloud sink. MEASURED before this
+            # unit: every formal line went aloud, so a quiet session's stream was the
+            # loop narrating its own organs while the person who had spoken heard
+            # nothing about themselves -- the live pass's finding, verbatim.
+            self.renderer.inner_speech(rendered)
+
+        # 5a. THE REPLY -- the switch's EXTERNAL route (§1.6). The loop's own ANSWER
+        #     to the person it heard: the ADDRESSED composition (``ADDRESSED_
+        #     TEMPLATES``, the working-set subject), spoken aloud, with the speaker's
+        #     question as its reason. Its warrant is the renderer's own door
+        #     (``Renderer.reply``), checked there and nowhere else: the addressedness
+        #     belief, the EXTERNAL mode, and an emission whose OBJECT is the speaker.
+        #     INTERNAL mode closes the route -- the loop's words are inner speech
+        #     (telemetry) there, which is the anticorrelation the design rules
+        #     (#1140): the mode does not change WHAT the loop thinks, only which of
+        #     its two voices reaches a human.
+        reply = self._speak_reply(candidate, addressed)
 
         # 5b. ACCESS IS A WRITE. The slots this tick retrieved and USED are
         #     reconsolidated with the emission's context (the context the DMN was
@@ -1338,6 +1553,10 @@ class World:
             envelopes=sum(self._tick_counts.values()),
                 emission_chars=len(emission_text),
         )
+        # THE GUARD'S READ, one tick behind by construction (sn.py D4): the meter's
+        # reading is only complete now, at the END of the tick, and the switch had to
+        # route the tick from the reading it already had.
+        self._last_free_energy = float(measurement.total)
         if self.fe_log is not None:
             self.fe_log.record(measurement)
         if self.telemetry is not None:
@@ -1398,6 +1617,12 @@ class World:
             emission=(hashlib.blake2b(emission_text.encode("utf-8"), digest_size=8).hexdigest()
                       if emission_text else ""),
             image=(image.id if image is not None else None),
+            mode=self.sn_reading.mode,
+            attention=round(float(self.sn_reading.a), 9),
+            setpoint=round(float(self.sn_reading.S), 9),
+            cannibalization=round(float(self.sn_reading.c), 9),
+            own_tail=round(float(self.sn_reading.own_tail), 9),
+            reply=reply or "",
         )
         self.day.append(
             {
@@ -1432,10 +1657,89 @@ class World:
                 "dmn_image": (
                     self._admitted_image.id if self._admitted_image is not None else None
                 ),
+                # THE SN SWITCH's reading (#1140): the routing mode and the state it
+                # is composed from, one row per tick, plus the reply if one was said.
+                "mode": self.sn_reading.mode,
+                "attention": round(float(self.sn_reading.a), 9),
+                "setpoint": round(float(self.sn_reading.S), 9),
+                "cannibalization": round(float(self.sn_reading.c), 9),
+                "own_tail": round(float(self.sn_reading.own_tail), 9),
+                "reply": reply or "",
             }
         )
         self._divergence_log.extend(divergences)
         return record
+
+    # -- the switch's two signals, and its one voice ----------------------- #
+    def _crossings_salience(self, tick: int) -> float:
+        """This tick's crossings' salience SUM: the model's ``u_ext``.
+
+        Read off the relay's own admission record -- where a crossing is already
+        counted, one entry per DRAINED event with its scored salience
+        (``interface/thalamus.Thalamus.admissions``). An event that was queued, held
+        or quarantined is not in it, so "the external pull is what actually crossed"
+        is a property of the record and not of a promise. No relay, no crossing, no
+        pull. The scan walks BACKWARDS and stops at the first entry from an earlier
+        tick: a long session costs one entry per drain, not one per crossing ever.
+        """
+
+        if self.thalamus is None:
+            return 0.0
+        total = 0.0
+        for admission in reversed(getattr(self.thalamus, "admissions", ())):
+            if admission.admitted_tick != tick:
+                break
+            total += float(admission.salience)
+        return total
+
+    def _own_tail_fraction(self) -> float:
+        """The working set's own-tail fraction: the model's ``a_hold``.
+
+        MEASURED (200 ticks, CPU tier): 0.143 on the level-2 store's diet, 0.500 on a
+        diet of nothing but the loop and the person it met, 0.000 when nothing is held
+        at all (an empty set is no diet, and reading it as "maximally
+        self-referential" would make a silent loop look captured). A seam that keeps
+        no working set has no diet to measure and reports 0.0.
+        """
+
+        working = getattr(self.seeded_dmn, "subjects", None)
+        getter = getattr(working, "own_tail_fraction", None)
+        return float(getter()) if callable(getter) else 0.0
+
+    def _speak_reply(self, candidate: Any, addressed: Any) -> str | None:
+        """The loop's ANSWER, when the switch's external route is open (§1.6, #1139).
+
+        Every gate lives in the renderer's own door (:meth:`Renderer.reply`) -- the
+        addressedness belief, the EXTERNAL mode, an emission composed about the
+        SPEAKER, and the speaker's question as the reason. This method only hands the
+        warrant over, so there is exactly ONE place a reply can be admitted and it is
+        the place the no-laundering law is written.
+        """
+
+        if candidate is None or self.sn.internal:
+            return None
+        if not getattr(self.seeded_dmn, "last_addressed", False):
+            # The emission was NOT composed about the speaker (it came out of the
+            # subject bank): it is thought, not an answer, and thought is telemetry.
+            return None
+        belief = self._speaker_belief if self._speaker_belief is not None else addressed
+        try:
+            self.renderer.reply(
+                text=candidate.text,
+                reason=self._last_crossing,
+                addressed=belief,
+                mode=self.sn.mode,
+                composed=True,
+            )
+        except RendererError:
+            return None
+        # The RECORD carries what the loop SAID (the day row is a record of speech, not
+        # of the renderer's formatting); the aloud line the renderer made -- the same
+        # text with its ``<- dmn reply`` marker -- is in ``renderer.drain()``.
+        self.last_reply = {"text": str(candidate.text),
+                           "reason": self._last_crossing,
+                           "mode": self.sn.mode}
+        return str(candidate.text).strip()
 
     def admission_bar(self, action: dict[str, str] | None = None) -> float:
         """Where on the gate's monotone map this session operates.
@@ -1691,6 +1995,8 @@ class World:
             reconsolidations=reconsolidations,
             images_admitted=int(self.images_admitted),
             images_refused=int(self.images_refused),
+            sn=self.sn.summary(),
+            internal_ticks=sum(1 for r in records if r.mode is MODE_INTERNAL),
         )
 
     def online_head_fit(self) -> dict[str, float]:

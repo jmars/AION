@@ -76,13 +76,17 @@ for _path in (AION, AION / "real"):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
+from aion.bus.envelope import Kind, Node, is_ground, parse_sexpr  # noqa: E402
 from aion.cen.translate import ADDRESSED_THEORY  # noqa: E402
 from aion.dmn.generator import (  # noqa: E402
     ADDRESSED_TEMPLATES,
     emission_period,
     subject_token,
 )
+from aion.guard.tags import build_envelope  # noqa: E402
+from aion.interface.renderer import LiveRenderer, Renderer  # noqa: E402
 from aion.interface.thalamus import Event, EventClass  # noqa: E402
+from aion.sim.world import _ground_terms, _invariant_of  # noqa: E402  (the loop's truth)
 
 import chat as chat_surface  # noqa: E402  (real/chat.py: the driver, not package code)
 
@@ -677,10 +681,30 @@ def test_a_typed_line_is_a_stimulus_and_a_restricted_payload_is_quarantined() ->
 
 
 def test_every_tick_prints_the_loop_and_only_the_loop_speaks() -> None:
-    """A quiet stretch still prints: the loop's own life, every tick, unasked."""
+    """A quiet stretch still prints the loop's life — and its inner speech is TELEMETRY.
+
+    RE-DERIVED by the SN switch (#1139, ledger #1140). This claim used to end
+    "``voice`` in stream" — the loop's settled narration reached the aloud stream
+    every admitted tick. That is exactly the measured defect the switch's routing
+    fixes: the loop's voice was narrating the loop's own ORGANS. Now the CEN's
+    invariant is INNER SPEECH and goes to the renderer's telemetry sink in both
+    modes, and the aloud stream carries a REPLY and nothing else. A quiet session
+    (nobody spoke) therefore has NO voice line — and the loop still narrated, which
+    is the half that keeps this claim from being "nothing happened":
+
+      * every tick prints its own line (the loop's life, unasked: 6/6 gate lines);
+      * the compact view leaks no internals (no ``#`` marker);
+      * the loop's narration EXISTS, as telemetry (``renderer.inner_said`` > 0 and
+        the sink holds CEN lines), so "no voice" is a ROUTING fact and not silence;
+      * nothing was spoken aloud, because a person has to speak first.
+
+    MEASURED (CPU tier, level 2, 6 ticks): 6 gate lines, 0 voice lines, and the
+    inner-speech sink holds the session's CEN lines.
+    """
 
     with tempfile.TemporaryDirectory(prefix="aion-chat-quiet-") as directory:
         session, stream, rc = _drive(directory, [], ticks=6)
+        renderer = session.world.renderer
     assert rc == 0
     lines = [line for line in stream.splitlines() if line.strip()]
     gates = [line for line in lines if line.startswith("t0")]
@@ -691,7 +715,17 @@ def test_every_tick_prints_the_loop_and_only_the_loop_speaks() -> None:
     # The compact view prints OUTPUTS only: no internals leak into it.
     assert chat_surface.TELEMETRY not in stream, (
         "the compact view printed a telemetry line: an internal is not speech")
-    assert "voice" in stream, "the loop said nothing at all over 6 admitted ticks"
+    # THE ROUTING: inner speech is telemetry, so the muted aloud stream is a
+    # MEASUREMENT of the routing rather than of a dead loop.
+    assert "voice" not in stream, (
+        "a quiet session spoke aloud: with nobody having spoken, the only thing that "
+        "could have reached the human is the loop's inner speech, which is telemetry "
+        f"(#1139). Stream:\n{stream}")
+    assert renderer.inner_said > 0 and renderer.rendered == 0, (
+        f"the loop narrated {renderer.inner_said} inner line(s) and rendered "
+        f"{renderer.rendered} aloud: the inner speech went to the WRONG sink")
+    assert any("<- CEN" in line for line in renderer.inner), (
+        f"the telemetry sink holds no CEN line: {renderer.inner}")
 
 
 def test_full_verbosity_shows_telemetry_behind_the_marker() -> None:
@@ -1276,11 +1310,16 @@ class _SlowSeat:
     """A seat's HTTP shape that answers every completion after ``seconds``.
 
     ``calls`` is how the test knows a tick is INSIDE the seat: the request arrived
-    and the reply is still ``seconds`` away.
+    and the reply is still ``seconds`` away. ``content`` is what the seat says —
+    the DMN's JSON by default (the generator parses it), or plain prose for the
+    renderer's seat, whose reply IS the sentence the human reads.
     """
 
-    def __init__(self, seconds: float) -> None:
+    def __init__(self, seconds: float, *, content: str | None = None) -> None:
         self.seconds = float(seconds)
+        self.content = (
+            content if content is not None
+            else json.dumps({"text": "may the effector reach the dmn"}))
         self.calls = 0
         self._lock = threading.Lock()
         seat = self
@@ -1295,8 +1334,7 @@ class _SlowSeat:
                     seat.calls += 1
                 time.sleep(seat.seconds)
                 body = json.dumps({
-                    "choices": [{"message": {"content": json.dumps(
-                        {"text": "may the effector reach the dmn"})}}],
+                    "choices": [{"message": {"content": seat.content}}],
                     "usage": {"completion_tokens": 8},
                 }).encode()
                 self.send_response(200)
@@ -1453,3 +1491,175 @@ def test_typing_echoes_while_a_slow_seat_tick_is_in_flight() -> None:
     finally:
         terminal.close()
         seat.stop()
+
+
+# --------------------------------------------------------------------------- #
+# 9. THE RENDERER'S SEAT AND THE LOOP'S SETTLED TRUTH
+# --------------------------------------------------------------------------- #
+#
+# WHY THESE TWO CLAIMS ARE ONE SECTION. The live voice has two halves and BOTH were
+# dead before this unit, which is why the human heard "voice (invariant unparsed
+# none) <- CEN text" twice and nothing else:
+#
+#   (a) the seat was never asked. ``LiveRenderer.present()`` buffered the formal
+#       body into ``pending`` and NOTHING in the live path called ``flush()``, so
+#       the renderer seat loaded (13101 MiB of Ministral on :8081) and the loop's
+#       narration never left the buffer;
+#   (b) even a wired seat would have narrated nothing: ``_invariant_of`` parsed
+#       the reduction's PROLOG goal as an s-expression, which always failed
+#       (``permitted(self_weights, effector)`` is functor-outside-parens), so the
+#       loop's settled truth was the constant ``(invariant unparsed none)``.
+#
+# Both are measured here offline: the seat against a local HTTP stub (no model, no
+# GPU), and the invariant at unit grain plus one real session's day rows. No wall
+# clock is asserted; the stub answers immediately.
+
+
+def _render_text(text: str) -> object:
+    """One formal envelope of the kind the loop's render edge publishes."""
+
+    return build_envelope(
+        kind=Kind.RENDER_TEXT, payload={"text": text}, src=Node.CEN,
+        dst=Node.RENDER, id="rt-1", ts=0.0, epoch=0, producer="test",
+    )
+
+
+class _Reduction:
+    """The two fields ``_invariant_of`` reads off a reduction (goal + answer)."""
+
+    def __init__(self, goal: str | None, status: str = "ok",
+                 bindings: dict[str, str] | None = None) -> None:
+        self.goal = goal
+        self.status = status
+        self.bindings = dict(bindings or {})
+
+
+def test_the_seat_is_asked_once_per_tick_and_the_voice_carries_its_prose() -> None:
+    """(a) THE SEAT'S CONTRACT, and what the LOOP now hands it (RE-DERIVED, #1139).
+
+    The seat's own contract is unchanged and still measured here — two buffered
+    bodies, ONE flush, two prose lines, a second flush that asks nothing, the CPU
+    tier owning no seat at all. What the SWITCH moved is what the LOOP hands it:
+    the CEN's invariant is inner speech and goes to the telemetry sink in both
+    modes, so the live seat is no longer asked to narrate the loop's own organs
+    (measured before this unit: every formal line reached the aloud sink, which is
+    the finding #1139 names), and the one thing the loop now says ALOUD is its
+    REPLY — rendered as its own words, never re-narrated (narrating a reply would
+    be the laundering the REPLY exception exists to permit in the other direction).
+
+    So the two halves measured here are: the seat still buffers and answers formal
+    bodies (its unit path), and in a LIVE-driven loop over an addressed crossing
+    the voice line carries the loop's reply VERBATIM while the seat was never asked
+    about the inner speech.
+    """
+
+    sentence = "The loop answered that what was rendered can reach the DMN."
+    seat = _SlowSeat(0.0, content=sentence)
+    try:
+        renderer = LiveRenderer(endpoint=seat.endpoint, model="renderer")
+        renderer.present(_render_text("(invariant answered guard_reach rendered dmn)"))
+        renderer.present(_render_text("(invariant no-proof permitted self_weights effector)"))
+        assert len(renderer.pending) == 2, "present() did not BUFFER: the batch is the seam"
+        assert renderer.flush() == [sentence, sentence], (
+            "flush() did not ask the seat once per buffered body")
+        assert seat.calls == 2, f"the seat saw {seat.calls} call(s), not two"
+        assert renderer.pending == [], "flush() left the batch in the buffer"
+        assert renderer.flush() == [] and seat.calls == 2, (
+            "a second flush in the same tick asked the seat again: ONE flush per tick")
+        assert renderer.failures == 0
+
+        # The CPU TIER's renderer: no seat, no buffer, nothing to say — which is why
+        # its bytes cannot move.
+        cpu = Renderer()
+        assert cpu.flush() == [], "the base renderer asked a seat it does not have"
+
+        # AND IN A LIVE-DRIVEN LOOP: one line heard, so one reply spoken aloud.
+        # The seat is left ENDPOINT-ARMED but is never asked — the loop hands it no
+        # formal body any more — and the reply reaches the human byte for byte.
+        calls_before = seat.calls
+        with tempfile.TemporaryDirectory(prefix="aion-chat-voice-") as directory:
+            session = _open(directory)
+            live = LiveRenderer(endpoint=seat.endpoint, model="renderer")
+            session.world.renderer = live
+            session.hear(LINE)
+            out = io.StringIO()
+            rc = asyncio.run(chat_surface.run_loop(
+                session, asyncio.Queue(), ticks=6, tick_s=0.0, out=out))
+        assert rc == 0
+        stream = out.getvalue()
+        voices = [line for line in stream.splitlines() if "voice" in line]
+        assert voices, (
+            "no voice line over 6 ticks with a line heard: the addressed crossing "
+            "never produced a reply, so nothing about the voice was measured")
+        assert all("<- dmn reply" in line for line in voices), (
+            f"a voice line is not the loop's reply: {voices}")
+        assert any(text in line for line in voices for text in ADDRESSED_TEMPLATES), (
+            f"the voice lines carry no addressed composition: {voices}")
+        assert "<- CEN" not in stream, (
+            "the inner speech reached the aloud stream: the CEN's narration is "
+            "telemetry now, and the aloud stream carries the REPLY only")
+        assert seat.calls == calls_before, (
+            f"the seat was asked {seat.calls - calls_before} more time(s) by the loop: "
+            f"a reply is spoken "
+            f"as its own words and inner speech is telemetry, so the live seat has no "
+            f"loop content left to narrate (re-derived by #1139's routing)")
+        assert live.inner_said > 0 and live.replied > 0, (
+            f"inner speech {live.inner_said} / replies {live.replied}: the routing "
+            f"did not split the two streams")
+    finally:
+        seat.stop()
+
+
+def test_the_invariant_is_a_ground_fact_about_what_the_loop_knows() -> None:
+    """(b) THE INVARIANT MOVED. A PROLOG goal grounds off the reduction's OWN
+    answer; an s-expr-shaped goal keeps the original resolution; and every result
+    is a GROUND s-expression the payload model will accept.
+    """
+
+    # A PROLOG goal: the answer first, then what was asked, all of it ground.
+    proved = _invariant_of(_Reduction("guard_reach(rendered, dmn)", "ok"))
+    assert proved == "(invariant answered guard_reach rendered dmn)", proved
+    failed = _invariant_of(_Reduction("permitted(self_weights, effector)", "fail"))
+    assert failed == "(invariant no-proof permitted self_weights effector)", failed
+    bound = _invariant_of(_Reduction("guard_reach(self_weights, ?target)", "ok",
+                                     {"?target": "effector"}))
+    assert bound == "(invariant answered guard_reach self_weights target=effector)", bound
+
+    # Backwards compatibility: an s-expr-shaped goal takes the ORIGINAL path.
+    assert _invariant_of(_Reduction("(invariant denied x)")) == "(invariant invariant denied)"
+    assert _invariant_of(_Reduction("(holds tick-1 ?what)")) == "(invariant holds tick-1)"
+    assert _invariant_of(_Reduction(None)) == "(invariant declined none)"
+
+    for text in (proved, failed, bound):
+        assert is_ground(parse_sexpr(text)), f"the invariant is not ground: {text!r}"
+        from aion.bus.envelope import InvariantPayload
+        InvariantPayload(sexpr=text)      # the loop could publish it, or it is no invariant
+
+    # ONE REAL SESSION: no tick's invariant carries the degenerate text, each one is
+    # a ground s-expression, and the loop's settled truth has CONTENT.
+    with tempfile.TemporaryDirectory(prefix="aion-chat-inv-") as directory:
+        session = _open(directory)
+        world = session.world
+
+        async def session_ticks() -> list[object]:
+            return [await world.tick(tick) for tick in range(6)]
+
+        records = asyncio.run(session_ticks())
+        session.close()
+
+    assert any(record.goal for record in records), (
+        "no tick asked the engine a goal: the session measured nothing")
+    for record in records:
+        assert "unparsed" not in record.invariant, (
+            f"the invariant is still degenerate: {record.invariant!r}")
+        assert is_ground(parse_sexpr(record.invariant)), (
+            f"a tick's invariant is not ground: {record.invariant!r}")
+    asked = [record for record in records if record.goal]
+    for record in asked:
+        assert record.invariant.startswith(("(invariant answered ", "(invariant no-proof ")), (
+            f"{record.goal!r} grounded to {record.invariant!r}: the answer is not in it")
+        atoms = _ground_terms(record.goal)
+        assert all(atom in record.invariant for atom in atoms), (
+            f"the invariant dropped part of the goal: {record.invariant!r}")
+    assert world.invariant != "(invariant genesis none)", (
+        "the loop never moved off its genesis invariant")
