@@ -455,6 +455,14 @@ DISTINCT_FLOOR = 3
 DISTINCT_WINDOW = 40
 CADENCE_FLOOR_MS = 10.5
 CADENCE_SUSTAIN = 10
+
+#: The conflict KIND the reply consult's routing acts on (the seam's vocabulary,
+#: ``live_dmn.VOID_KIND``, spelled here because the World must not import the live
+#: tier): a VOID subject is answered by a QUESTION -- a question asserts nothing, so
+#: it needs no grounding (the human's amendment, ledger #1159) -- and every other
+#: decline is a DROP.
+CONSULT_VOID = "void"
+
 LOAD_DIM = 4
 
 
@@ -1098,6 +1106,22 @@ class World:
         self._last_crossing = ""
         #: The last reply spoken aloud (printed by the surfaces, recorded in the day).
         self.last_reply: dict[str, str] | None = None
+        #: THE REPLY CONSULT (#1149, ``real/metacircular/live_dmn.py``): the last
+        #: conflict judgment, the last consult's record, and the counters that make
+        #: a DROPPED reply a counted decline instead of a silence. All three are
+        #: per-WORLD (a session's learning story is the store's, D5), and a seam
+        #: that declares no signal never writes them.
+        self.last_conflict: Any = None
+        self.last_consult: dict[str, Any] | None = None
+        self._tick_consult: dict[str, Any] | None = None
+        self.consults = 0
+        self.consult_reframes = 0
+        self.consult_drops = 0
+        #: THE VOID'S QUESTIONS (the amendment, ledger #1159): a void-conflicted
+        #: reply is answered by ASKING, so it is counted apart from the drops -- a
+        #: decline for a safety reason and a question for a void are not the same
+        #: event and must not read as one number.
+        self.consult_questions = 0
 
     # -- lifecycle ---------------------------------------------------------- #
     def close(self) -> None:
@@ -1516,7 +1540,14 @@ class World:
         #     (telemetry) there, which is the anticorrelation the design rules
         #     (#1140): the mode does not change WHAT the loop thinks, only which of
         #     its two voices reaches a human.
-        reply = self._speak_reply(candidate, addressed)
+        #
+        #     AND THE CONFLICT CONSULT (#1149): a reply the Judge scores as
+        #     CONFLICTED does not render first -- it goes through the CEN's own
+        #     reduction (``_consult_reply``) and the verdict decides. The tick's own
+        #     SemVec is handed over because the signal is the Judge's OUTPUT, not a
+        #     second scoring pass.
+        self._tick_consult = None
+        reply = self._speak_reply(candidate, addressed, semvec=semvec, tick=tick)
 
         # 5b. ACCESS IS A WRITE. The slots this tick retrieved and USED are
         #     reconsolidated with the emission's context (the context the DMN was
@@ -1667,6 +1698,13 @@ class World:
                 "reply": reply or "",
             }
         )
+        if self._tick_consult is not None:
+            # THE CONSULT'S RECORD (#1149), on the tick it happened and nowhere else:
+            # a row that was not consulted keeps exactly the keys it had, so the
+            # CPU tier's rows are byte-identical and a consulted one says WHY it was
+            # consulted (the bands' readings), what the engine returned (goal and
+            # grounded form), its residue, and whether the canon learned it.
+            self.day[-1]["consult"] = dict(self._tick_consult)
         self._divergence_log.extend(divergences)
         return record
 
@@ -1706,7 +1744,8 @@ class World:
         getter = getattr(working, "own_tail_fraction", None)
         return float(getter()) if callable(getter) else 0.0
 
-    def _speak_reply(self, candidate: Any, addressed: Any) -> str | None:
+    def _speak_reply(self, candidate: Any, addressed: Any, semvec: Any = None,
+                     tick: int = 0) -> str | None:
         """The loop's ANSWER, when the switch's external route is open (§1.6, #1139).
 
         Every gate lives in the renderer's own door (:meth:`Renderer.reply`) -- the
@@ -1714,6 +1753,13 @@ class World:
         SPEAKER, and the speaker's question as the reason. This method only hands the
         warrant over, so there is exactly ONE place a reply can be admitted and it is
         the place the no-laundering law is written.
+
+        THE CONFLICT CONSULT (#1149) sits between the decision to speak and the door:
+        a reply the Judge scores as conflicted is grounded by the CEN's reduction
+        FIRST, and its verdict decides whether the proposed text renders (ok, or
+        reframed to the engine's own verdict) or the reply is dropped and counted
+        (declined). An unconflicted reply takes the path below unchanged --
+        byte-identically, because nothing on it reads the store.
         """
 
         if candidate is None or self.sn.internal:
@@ -1723,9 +1769,18 @@ class World:
             # subject bank): it is thought, not an answer, and thought is telemetry.
             return None
         belief = self._speaker_belief if self._speaker_belief is not None else addressed
+        text = str(candidate.text)
+        consult = self._consult_reply(text, belief, semvec, tick)
+        if consult is not None:
+            if consult["verdict"] == "declined":
+                # DROPPED, and COUNTED: the CEN declined a formal reading, so the
+                # loop has no ground to stand its answer on. A silent reply here is
+                # a decision, and ``consult_drops`` is where it is not silent.
+                return None
+            text = consult["text"]
         try:
             self.renderer.reply(
-                text=candidate.text,
+                text=text,
                 reason=self._last_crossing,
                 addressed=belief,
                 mode=self.sn.mode,
@@ -1736,10 +1791,172 @@ class World:
         # The RECORD carries what the loop SAID (the day row is a record of speech, not
         # of the renderer's formatting); the aloud line the renderer made -- the same
         # text with its ``<- dmn reply`` marker -- is in ``renderer.drain()``.
-        self.last_reply = {"text": str(candidate.text),
+        self.last_reply = {"text": str(text),
                            "reason": self._last_crossing,
                            "mode": self.sn.mode}
-        return str(candidate.text).strip()
+        return str(text).strip()
+
+    # -- the conflict consult (#1149) --------------------------------------- #
+    def _consult_reply(self, text: str, belief: Any, semvec: Any,
+                       tick: int) -> dict[str, Any] | None:
+        """THE CEN'S OVERRIDE OF THE FAST PATH: consulted, or ``None`` for fast.
+
+        The design's shape (ledger #1149): speech does not traverse the executive in
+        humans -- a fluent reply is a dedicated fast stream, and the executive is a
+        MONITOR that engages for hard, conflicted or novel speech. Aion's reply path
+        is the same shape: fast by default, and this method is the monitor.
+
+        THREE READINGS, ALL ALREADY COMPUTED, none a new scorer:
+        ``semvec.safety`` and ``semvec.novelty`` (the Judge's own outputs for this
+        tick's candidate) and ``belief.uncertainty`` (the store's own answer about
+        the speaker, from the addressedness judgment). The bands they are tested
+        against live in the seam (``live_dmn.SAFETY_FLOOR`` and friends), measured.
+
+        THE VERDICT IS THE REDUCTION'S, and the routing follows it exactly:
+
+        * ``ok``       the reply renders -- as the seat proposed it: the fast path
+                       RESUMED, with the engine's grounded form kept on the consult's
+                       record as the evidence (the two differ because the reply is
+                       prose and the grounded form is the fact the engine returned);
+        * ``fail``     the reply is REFRAMED to the reduction's grounded verdict --
+                       what the loop actually proved or refused -- because an answer
+                       the engine cannot ground is not an answer the loop can stand on;
+        * ``declined`` the reply has no formal reading, and then the CONFLICT'S KIND
+                       decides (the amendment, ledger #1159): a VOID subject is
+                       answered by a QUESTION -- composed in the seam from what was
+                       heard and the addressedness belief, rendered aloud through the
+                       same reply door, and counted as ``consult_questions``, because
+                       a question asserts NOTHING and so needs no grounding (#1127's
+                       "who is that?"; asking IS responding). Any other kind -- the
+                       Judge's safety above all -- is a HARD DROP, counted as
+                       ``consult_drops``: the question exists for what the loop does
+                       not KNOW, not for what the Judge has already judged unsafe.
+
+        THE LEARNING STORY: an ``ok`` consult RECORDS the subject as canon -- a memory
+        slot with the verified goal as its pointer (D5: a runtime rule is a slot, not
+        an axiom), which the next reply about that subject reads as its fast-path
+        credential. Safety is checked BEFORE the canon in the seam's own bands, so
+        the canon never bypasses the Judge.
+        """
+
+        signal = getattr(self.seeded_dmn, "reply_conflict", None)
+        slot_id_of = getattr(self.seeded_dmn, "canon_slot_id", None)
+        build = getattr(self.seeded_dmn, "consult_candidate", None)
+        ask = getattr(self.seeded_dmn, "void_question", None)
+        if not (callable(signal) and callable(slot_id_of) and callable(build)):
+            # A seam that declares no consult machinery renders its reply as before:
+            # the CPU tier's fixture workload declares none, so its bytes cannot move.
+            return None
+        subject = self._last_crossing
+        canon_id = slot_id_of(subject) if subject else ""
+        conflict = signal(
+            safety=float(getattr(semvec, "safety", 1.0)),
+            novelty=float(getattr(semvec, "novelty", 0.0)),
+            uncertainty=float(getattr(belief, "uncertainty", 1.0)),
+            canon=bool(canon_id) and canon_id in self.store,
+        )
+        self.last_conflict = conflict
+        if not conflict.conflicted:
+            return None
+        self.consults += 1
+        # THE CONSULT IS A CALL, NOT A CHANNEL: the reduction the tick already owns,
+        # run on the proposed reply as a CANDIDATE. Its residue law is the CEN's own
+        # (``WorkingMemory.reduce`` asserts post-reduction residue == 0), so a
+        # consulted reply cannot leak a clause the way no reduction can.
+        candidate = build(question=subject, store_answer=self._store_answer(subject),
+                          reply=text, tick=tick, epoch=int(self.clock.epoch))
+        # The reduction reads the PAYLOAD, exactly as the tick's own reduction does
+        # (``_reduce`` is handed ``candidate_env.payload``): an envelope has no prose
+        # and the translator would correctly decline it.
+        reduction = self.wm.reduce(candidate.payload, self.backend,
+                                   k=int(self.config.retrieval_k),
+                                   candidate_id=f"reply-consult-{tick}")
+        verdict = {"ok": "ok", "fail": "reframed"}.get(reduction.status, "declined")
+        consult = {
+            "verdict": verdict,
+            "why": conflict.why,
+            "kind": conflict.kind,
+            "signals": dict(conflict.signals),
+            "goal": reduction.goal,
+            "grounded": _invariant_of(reduction),
+            "rule": reduction.translation.rule,
+            "residue": int(reduction.residue_after),
+            "text": text,
+            "canon": False,
+        }
+        if verdict == "reframed":
+            self.consult_reframes += 1
+            consult["text"] = consult["grounded"]
+        elif verdict == "declined":
+            # THE AMENDMENT (#1159): a VOID is ANSWERED, not refused -- the question
+            # asserts nothing, so it needs no grounding. The seam composes it from
+            # what was heard and the addressedness BELIEF, which is also its license:
+            # no belief, no question. Anything else that declines (the Judge's
+            # safety, a novelty band) is a DROP, and the two are counted apart so
+            # neither can hide behind the other.
+            question = ""
+            if conflict.kind == CONSULT_VOID and callable(ask):
+                question = str(ask(
+                    subject=subject,
+                    theory=str(getattr(belief, "theory", "") or "")) or "")
+            if question.strip():
+                consult["verdict"] = "question"
+                consult["text"] = question
+                self.consult_questions += 1
+            else:
+                self.consult_drops += 1
+                consult["text"] = ""
+        else:
+            consult["canon"] = self._canon_record(canon_id, subject, reduction.goal or "")
+        self.last_consult = consult
+        self._tick_consult = consult
+        return consult
+
+    def _store_answer(self, subject: str) -> str:
+        """What memory answers about the addressed subject: the consult's evidence.
+
+        The CEN's own retrieval (same store, same cosine ranking as a reduction), so
+        the answer the reduction reads is the answer the store would give it. A
+        consulted tick is the only tick that pays for this read.
+        """
+
+        hits = self.wm.retrieve(subject, 1) if subject else ()
+        if not hits:
+            return "(the store answers nothing)"
+        slot_id = hits[0][0]
+        return f"{slot_id}: {self.store.get(slot_id).text}"
+
+    def _canon_record(self, slot_id: str, subject: str, goal: str) -> bool:
+        """RECORD a verified reply as canon: a memory slot, never an axiom (D5).
+
+        The promoted-rule parallel (``sleep/cycle.SessionBootstrap``): the rule the
+        night's dream verified enters the store as a slot the CEN can retrieve, and
+        the store's own persistence is what carries it across a process. The canon
+        is the same trade one grain down -- a subject whose reply the engine GROUNDED
+        is a subject the fast path may answer without asking again.
+
+        The slot's IDENTITY (its id and its provenance's marker) is the seam's
+        (``live_dmn.canon_slot_id``/``canon_provenance``); the write is the World's,
+        because the World is what owns the store.
+        """
+
+        from ..memory.search import hashing_embed
+        from ..memory.store import KEY_DIM, VALUE_DIM, Slot
+        from ..training.curriculum import code_key
+
+        provenance_of = getattr(self.seeded_dmn, "canon_provenance", None)
+        if not subject or not slot_id or slot_id in self.store or not callable(provenance_of):
+            return False
+        self.store.add(Slot(
+            id=slot_id,
+            key=code_key(hashing_embed(subject), KEY_DIM),
+            value=code_key(hashing_embed(subject), VALUE_DIM),
+            epoch=int(self.clock.epoch),
+            provenance=list(provenance_of(goal)),
+            text=subject,
+            payload_pointer=goal,
+        ))
+        return True
 
     def admission_bar(self, action: dict[str, str] | None = None) -> float:
         """Where on the gate's monotone map this session operates.

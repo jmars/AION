@@ -332,9 +332,18 @@ def test_own_tail_reads_the_cpu_tier_s_numbers_and_the_switch_reads_the_same_set
 
 
 def test_the_addressed_path_is_reply_shaped_and_renders_aloud() -> None:
-    """A greeting turns the prompt into a REPLY and the answer is spoken."""
+    """A greeting turns the prompt into a REPLY and the answer is spoken.
 
-    answer = "I am here. You asked who I am; I am the loop."
+    THE ANSWER MOVED WITH THE CONSULT (ledger #1149, ``tests/world/test_reply_consult``):
+    an addressed reply in a store that knows nothing about the speaker is CONFLICTED
+    (the void subject), so it is grounded by the CEN's reduction before it renders --
+    and a reply the engine cannot read is DROPPED. This claim is about the addressed
+    path's SHAPE (the reply-shaped prompt, the warrant, the aloud line), so its seat
+    answer is one the shipped translator can read: the reply's bytes are still the
+    seat's, verbatim, and the consult RESUMES the fast path on an ``ok`` verdict.
+    """
+
+    answer = "is self_weights denied at effector"
     seat = _Seat(answers=[answer])
     try:
         with tempfile.TemporaryDirectory(prefix="aion-live-ws-5-") as directory:
