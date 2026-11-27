@@ -1,0 +1,233 @@
+<!doctype html>
+<!-- aion/real/webui/static/index.html — the page the client lives on.
+
+     THREE PIECES OF GLUE, and nothing else that thinks:
+
+       1. the terminals   xterm.js owns #term-agent and #term-stream. Elm writes
+                          into them through the termWrite port; it never touches
+                          their DOM. #term-agent is OUTPUT ONLY (the agent's
+                          spoken replies and the session/status/sleep/error
+                          lines). #term-stream is the DMN+CEN per-tick stream.
+       2. the socket      one websocket at /ws on the same origin. Frames are
+                          parsed and pushed into the socketEvent port; Elm
+                          decodes them against the frozen schema. Elm's
+                          socketSend port puts a frame on the wire.
+       3. the input       THE USER PANE IS THE ELM TEXTAREA, NOT A TERMINAL.
+                          xterm-as-keyboard-input is the "weird hack" class the
+                          human ruled out (#1139/#1147 carried to the web): the
+                          agent's output and the user's input are two different
+                          windows, so the input is a plain text field and Enter
+                          posts {"type":"hear"}.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>aion</title>
+  <link rel="stylesheet" href="lib/xterm.css">
+  <style>
+    :root {
+      --bg: #080a0e;
+      --pane: #0e131a;
+      --line: #1d2733;
+      --ink: #d7e0ea;
+      --dim: #8494a6;
+      --accent: #4a7fb5;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font: 13px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      display: grid;
+      grid-template-columns: minmax(320px, 1fr) minmax(380px, 1.15fr);
+      grid-template-rows: minmax(0, 1fr) auto;
+      gap: 10px;
+      padding: 10px;
+    }
+    .pane {
+      background: var(--pane);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .pane-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--line);
+    }
+    .pane-title { color: var(--accent); letter-spacing: .08em; text-transform: uppercase; font-size: 11px; }
+    .pane-note { color: var(--dim); font-size: 11px; }
+    .term { flex: 1; min-height: 0; padding: 6px 4px 4px 8px; }
+    .term .xterm { height: 100%; }
+    #pane-elm { grid-column: 1 / -1; }
+    .elm-shell { display: flex; gap: 10px; align-items: stretch; }
+    .user-pane { flex: 1 1 46%; display: flex; flex-direction: column; min-width: 0; }
+    .user-pane .pane-head { padding: 7px 2px; border-bottom: 1px solid var(--line); }
+    .composer {
+      flex: 1;
+      min-height: 96px;
+      resize: vertical;
+      margin-top: 6px;
+      padding: 8px 10px;
+      background: #0a0e13;
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      font: inherit;
+    }
+    .composer:focus { outline: 1px solid var(--accent); }
+    .composer-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; flex-wrap: wrap; }
+    button {
+      background: #16202c;
+      color: var(--ink);
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      padding: 5px 12px;
+      font: inherit;
+      cursor: pointer;
+    }
+    button.send { border-color: var(--accent); color: #cfe2f7; }
+    button:hover { border-color: var(--accent); }
+    .error { color: #d96a6a; font-size: 11px; }
+    .viz { flex: 1 1 54%; min-width: 300px; max-height: 300px; width: 100%; }
+  </style>
+</head>
+<body>
+  <section class="pane" id="pane-agent">
+    <div class="pane-head">
+      <span class="pane-title">agent</span>
+      <span class="pane-note">spoken output &mdash; replies, status, sleep</span>
+    </div>
+    <div class="term" id="term-agent"></div>
+  </section>
+
+  <section class="pane" id="pane-stream">
+    <div class="pane-head">
+      <span class="pane-title">dmn + cen</span>
+      <span class="pane-note">per-tick stream &mdash; gate, crossings, consults by verdict</span>
+    </div>
+    <div class="term" id="term-stream"></div>
+  </section>
+
+  <section class="pane" id="pane-elm">
+    <div id="elm-root"></div>
+  </section>
+
+  <script src="lib/xterm.js"></script>
+  <script src="lib/addon-fit.js"></script>
+  <script src="elm.js"></script>
+  <script>
+  (function () {
+    "use strict";
+
+    // -- the terminals ------------------------------------------------------
+    var ANSI = {
+      reply:    "\u001b[1;36m",
+      session:  "\u001b[35m",
+      status:   "\u001b[34m",
+      sleep:    "\u001b[34m",
+      error:    "\u001b[1;31m",
+      gate:     "\u001b[37m",
+      heard:    "\u001b[33m",
+      wait:     "\u001b[90m",
+      voice:    "\u001b[36m",
+      act:      "\u001b[90m",
+      you:      "\u001b[1;33m",
+      ok:       "\u001b[32m",
+      reframed: "\u001b[33m",
+      question: "\u001b[34m",
+      declined: "\u001b[1;31m"
+    };
+    var RESET = "\u001b[0m";
+
+    function makeTerm(el) {
+      var term = new Terminal({
+        convertEol: true,
+        cursorBlink: false,
+        disableStdin: true,          // the terminals are OUTPUT surfaces, both of them
+        fontSize: 12,
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+        scrollback: 8000,
+        theme: { background: "#0e131a", foreground: "#d7e0ea", cursor: "#4a7fb5" }
+      });
+      var fit = new FitAddon.FitAddon();
+      term.loadAddon(fit);
+      term.open(el);
+      term.fit = function () { try { fit.fit(); } catch (e) { /* not laid out yet */ } };
+      term.fit();
+      return term;
+    }
+
+    var terms = {
+      agent: makeTerm(document.getElementById("term-agent")),
+      stream: makeTerm(document.getElementById("term-stream"))
+    };
+
+    function fitAll() {
+      Object.keys(terms).forEach(function (k) { terms[k].fit(); });
+    }
+    window.addEventListener("resize", fitAll);
+    if (window.ResizeObserver) {
+      Object.keys(terms).forEach(function (k) {
+        var node = terms[k].element;
+        if (node) { new ResizeObserver(fitAll).observe(node); }
+      });
+    }
+
+    // -- the Elm app --------------------------------------------------------
+    var app = Elm.Main.init({ node: document.getElementById("elm-root") });
+    var socket = null;
+    var retry = null;
+
+    app.ports.termWrite.subscribe(function (msg) {
+      var term = terms[msg.pane];
+      if (!term) { return; }
+      var colour = ANSI[msg.cls] || "";
+      term.writeln(colour + msg.line + RESET);
+    });
+
+    app.ports.socketSend.subscribe(function (value) {
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify(value));
+      }
+    });
+
+    // -- the socket ---------------------------------------------------------
+    function connect() {
+      var proto = window.location.protocol === "https:" ? "wss" : "ws";
+      socket = new WebSocket(proto + "://" + window.location.host + "/ws");
+
+      socket.onopen = function () {
+        if (retry) { clearTimeout(retry); retry = null; }
+        terms.agent.writeln("\u001b[90m[connected]\u001b[0m");
+      };
+      socket.onmessage = function (event) {
+        var frame;
+        try { frame = JSON.parse(event.data); }
+        catch (e) {
+          app.ports.termWrite.send({ pane: "stream", cls: "error", line: "bad frame: " + event.data });
+          return;
+        }
+        app.ports.socketEvent.send(frame);
+      };
+      socket.onclose = function () {
+        terms.agent.writeln("\u001b[90m[disconnected \u2014 reconnecting]\u001b[0m");
+        retry = setTimeout(connect, 1500);
+      };
+      socket.onerror = function () { /* onclose carries the retry */ };
+    }
+
+    fitAll();
+    connect();
+  })();
+  </script>
+</body>
+</html>
