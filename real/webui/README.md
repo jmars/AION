@@ -53,9 +53,15 @@ The build is idempotent and needs no network once `static/lib/` is present.
 ## Run
 
 ```
-# the mock feed — fixtures only, no seats, no world
+# the real feed — CPU tier, then --live for the four seats
+python3 real/webui/server.py                  # binds 127.0.0.1:8300 by default
+python3 real/webui/server.py --live
+# the bind address is a param: --host 0.0.0.0 exposes it beyond this box
+python3 real/webui/server.py --host 0.0.0.0 --port 8300
+# the mock feed — fixtures only, no seats, no world (same --host/--port)
 python3 real/webui/mock_server.py --port 8300 --tick-s 0.7
-# then open http://127.0.0.1:8300/
+# then open http://127.0.0.1:8300/ (or http://<host>:8300/ when bound wider;
+# the client connects to window.location.host, so any bind address works)
 ```
 
 The mock replays a schema-conformant stream — a crossing, a reply, all four
