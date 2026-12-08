@@ -10,6 +10,9 @@ torchdiffeq==0.2.5    # odeint / odeint_adjoint for regulator/ode.py
 venn-abers==1.5.4     # the calibrated Judge's intervals (judge/calibration.py)
 numpy==2.5.5          # arrays, ECE, spearman-by-hand in training/free_energy.py
 pytest==9.2.0         # the gates' unit suites
+websockets==17.4      # the webui bridge (real/webui/server.py) — was installed
+                      # unlisted in the dev env; pinned here so a fresh venv
+                      # installs everything the world gate imports
 
 # Not a Python dependency, but the CPU tier requires both on PATH:
 #   swipl 10.0.2        the tabled Prolog working memory (aion/prolog/server.py)
